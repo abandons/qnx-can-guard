@@ -30,7 +30,7 @@
     QNX-CAN-Guard v2.0 — Self-Healing Vehicle CAN Safety &amp; Arbitration Architecture
   </text>
   <text x="640" y="78" fill="#94A3B8" font-family="Helvetica, Arial, sans-serif" font-size="15" text-anchor="middle">
-    QNX OS 8.0 Microkernel on Raspberry Pi 4B · Bidirectional Physical 500 kbps CAN Bus · Crash (~1 ms) + Hang (600 ms) Self-Healing
+    QNX OS 8.0 Microkernel on Raspberry Pi 4B · Bidirectional Physical 500 kbps CAN Bus · Crash (~1.1 ms spawn) + Hang (600 ms) Self-Healing
   </text>
 
   <!-- Left: Linux Host -->
@@ -88,7 +88,7 @@
   <!-- ha_supervisor -->
   <rect x="542" y="162" width="205" height="72" rx="10" fill="#2A1B14" stroke="#F97316" stroke-width="1.8"/>
   <text x="644" y="188" fill="#FDBA74" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle">ha_supervisor (RT Priority)</text>
-  <text x="644" y="208" fill="#FED7AA" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">SIGCHLD Crash (~1ms) + 600ms Hang</text>
+  <text x="644" y="208" fill="#FED7AA" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">SIGCHLD (~1.1ms spawn) + 600ms Hang</text>
   <text x="644" y="224" fill="#FB923C" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">posix_spawn() Auto Self-Healing</text>
 
   <!-- can_guard_resmgr -->

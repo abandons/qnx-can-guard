@@ -28,7 +28,7 @@
 
 | CAN ID | Direction | DLC | Payload Layout (Big-Endian) | Behavior |
 | :---: | :---: | :---: | :--- | :--- |
-| **`0x100`** | Host → QNX | 3 | `B0..1`: Speed (`uint16`, 0.1 km/h)<br>`B2`: Gear (`0=P, 1=R, 2=N, 3=D`) | Reject & log `SPOOF_ALERT` if speed `> 220.0 km/h`, gear `> 3`, or single-step jump `> 25.0 km/h` (within 2s) |
+| **`0x100`** | Host → QNX | 3 | `B0..1`: Speed (`uint16`, 0.1 km/h)<br>`B2`: Gear (`0=P, 1=R, 2=N, 3=D`) | Reject & log `SPOOF_ALERT` if speed `> 220.0 km/h`, gear `> 3`, or jump exceeds acceleration bound `min(25.0, 5.0 + 43.0 * dt)` km/h (within 2s) |
 | **`0x101`** | Host → QNX | 3 | `B0..1`: RPM (`uint16`)<br>`B2`: Brake (`0=released, 1=pressed`) | Valid range `0–8000 RPM` |
 | **`0x200`** | Host → QNX | 2 | `B0`: `seq` (`uint8`)<br>`B1`: Door cmd (`0=LOCK, 1=UNLOCK`) | Always replies `0x400`. `LOCK` always `ALLOW`; `UNLOCK` requires fresh telemetry + Park + speed `< 5.0 km/h` + valid UWB token |
 | **`0x210`** | Host → QNX | 6 | `B0`: `seq` (`uint8`)<br>`B1..2`: Synthetic distance (`uint16`, cm)<br>`B3`: Synthetic RSSI (`int8`, dBm)<br>`B4`: Auth flag (`0/1`)<br>`B5`: Reserved (`0x00`) | **Synthetic UWB Ranging Policy Input** (not a calibrated production UWB chip). Always replies `0x410` |
@@ -83,7 +83,7 @@ Evaluated in order upon receiving `0x210`:
 
 ### 6.1 Deterministic Evaluation Priority (Highest → Lowest)
 Every incoming CAN frame is evaluated in strict order so conflicting conditions always yield a deterministic result:
-1. **SLCAN Parsing (`can_rx_drv`)**: Unparseable lines, non-`t` frames, invalid hex digits, or `DLC > 8` are **silently discarded** in user space before IPC.
+1. **SLCAN Parsing (`can_rx_drv`)**: Filters out CANable `0x07` (BELL) error indicators; unparseable lines, non-`t` frames, invalid hex digits, or `DLC > 8` are **silently discarded** in user space before IPC.
 2. **Self-TX Filtering**: `0x400`, `0x410`, `0x600` are **silently ignored** (not counted toward rate or totals).
 3. **Unknown CAN ID**: Non-whitelisted IDs are counted in the `UNKNOWN` 1-second sliding window, logged, and **silently dropped** (never replies `0x4xx`).
 4. **Per-CAN-ID 1-Second Sliding Window Rate Limit** (evaluated before format/seq so floods cannot burn policy state):

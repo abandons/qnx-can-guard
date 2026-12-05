@@ -6,7 +6,7 @@
 > 1. Install QNX SDP 8.0 & flash the Raspberry Pi 4B Quick Start Image on Linux.
 > 2. Dynamically load a QNX user-space USB serial driver (`devc-serusb`) **without rebuilding the kernel**.
 > 3. Wire and verify a real 500 kbps physical CAN bus (`PCAN-USB FD` ↔ `MKS CANable V2.0 Pro S`).
-> 4. Design a fault-isolated QNX microkernel app using **Resource Manager (`/dev/can_guard`)**, **native `MsgSend()` IPC**, and **~1 ms process self-healing**.
+> 4. Design a fault-isolated QNX microkernel app using **Resource Manager (`/dev/can_guard`)**, **native `MsgSend()` IPC**, and **automatic driver self-healing** (`1.08–1.17 ms` `posix_spawn` call latency in v1.0, plus 3-stage E2E tracking in v2.0).
 
 ---
 
@@ -43,7 +43,17 @@
 
 ## 3. Boot QNX 8.0 & Enable Networking
 
-Boot the Pi 4B and verify SSH access (`qnxuser@<PI4_IP>`).
+Boot the Pi 4B and verify SSH access (`qnxuser@<PI4_IP>`):
+
+```bash
+ssh qnxuser@<PI4_IP> uname -a
+```
+
+**Expected Output**:
+
+```text
+QNX qnxpi 8.0.0 2024/08/21-15:12:40EDT RaspberryPi4B aarch64le
+```
 
 > **Pitfall #2 — Where QNX 8.0 Actually Reads `wpa_supplicant.conf`**:
 > On the RPi 4 Quick Start Image, `wpa_supplicant` reads `/data/var/etc/settings/wpa_supplicant.conf` (not `/boot/wpa_supplicant.conf`).
@@ -60,14 +70,23 @@ usb | grep -iE "CANable|16d0|117e"
 ls -l /dev/ser*
 ```
 
+**Expected Output (before loading `devc-serusb`)**:
+
+```text
+    Vendor              : 0x16d0 (MCS)
+    Product             : 0x117e (CANable gs_usb / slcan)
+crw-rw-rw-  1 root root  4, 1 ... /dev/ser1
+```
+
 > **Pitfall #3 — `devc-serusb` Is Not Bundled in the Quick Start Image**:
 > The QNX USB stack detects `0x16d0:0x117e`, but `/dev/serusb1` does not appear because `devc-serusb` is omitted from the minimal Quick Start Image.
 > **The QNX Microkernel Advantage**: Unlike Linux where you might rebuild a kernel module, on QNX `devc-serusb` is just a regular user-space binary! Copy it directly from your Linux host's SDP 8.0 target tree:
 
-On your Linux host:
+On your Linux host (adjust `~/qnx800/qnxsdp-env.sh` if installed at a custom path):
 
 ```bash
-scp /share/develop/dev-tools/qnx800/target/qnx/aarch64le/sbin/devc-serusb qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
+ssh qnxuser@<PI4_IP> 'mkdir -p ~/qnx-can-guard/bin'
+bash -c 'source ~/qnx800/qnxsdp-env.sh && scp "$QNX_TARGET/aarch64le/sbin/devc-serusb" qnxuser@<PI4_IP>:~/qnx-can-guard/bin/'
 ```
 
 On Raspberry Pi 4B (QNX 8.0), start the driver targeting the CANable `VID:PID` with the CDC-ACM module:
@@ -77,7 +96,11 @@ sudo ~/qnx-can-guard/bin/devc-serusb -d vid=0x16d0,did=0x117e,module=cdcm -e -F 
 ls -l /dev/serusb*
 ```
 
-You should immediately see `crw-rw-rw- ... /dev/serusb1`.
+**Expected Output**:
+
+```text
+crw-rw-rw-  1 root root 11, 1 ... /dev/serusb1
+```
 
 ---
 
@@ -116,15 +139,35 @@ cd qnx-can-guard
 make -C qnx test
 ```
 
-All 6 policy & SLCAN codec test suites compile with `-std=c99 -Wall -Wextra -Werror` and verify bidirectional arbitration, one-time UWB TTL tokens, telemetry fail-safe, per-ID rate limits, and 3-stage self-healing retention.
+**Expected Output**:
+
+```text
+[PASS] test_slcan_codec
+[PASS] test_self_tx_and_unknown_id
+[PASS] test_telemetry_stale_and_speed_spoof
+[PASS] test_speed_acceleration_normalization
+[PASS] test_uwb_and_door_arbitration_lifecycle
+[PASS] test_per_id_rate_limit_and_auto_clear
+[PASS] test_three_stage_self_healing_and_state_retention
+
+All QNX-CAN-Guard v2.0 unit tests PASSED!
+```
+
+All 7 policy & SLCAN codec test suites compile with `-std=c99 -Wall -Wextra -Werror` and verify bidirectional arbitration, acceleration-normalized speed plausibility, one-time UWB TTL tokens, telemetry fail-safe, per-ID rate limits, and 3-stage self-healing retention.
 
 ### Cross-Compile on Linux Host (QNX SDP 8.0)
 
 ```bash
-bash -c 'source /share/develop/dev-tools/qnx800/qnxsdp-env.sh && make -C qnx'
+bash -c 'source ~/qnx800/qnxsdp-env.sh && make -C qnx && file qnx/build/can_guard_resmgr'
 ```
 
-Verify that all 4 binaries are `ARM aarch64` QNX executables (`interpreter /usr/lib/ldqnx-64.so.2`), then copy them along with the helper scripts to Pi 4B:
+**Expected Output**:
+
+```text
+qnx/build/can_guard_resmgr: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /usr/lib/ldqnx-64.so.2, not stripped
+```
+
+Copy the 4 QNX binaries along with the helper scripts to Pi 4B:
 
 ```bash
 scp qnx/build/can_guard_resmgr qnx/build/can_rx_drv qnx/build/ha_supervisor qnx/build/guard_cli \
@@ -147,10 +190,18 @@ scp qnx/build/can_guard_resmgr qnx/build/can_rx_drv qnx/build/ha_supervisor qnx/
 
 ## 7. Run Live Policy Arbitration & Self-Healing Tests
 
-1. **Terminal 1 (Pi 4B QNX)** — launch Resource Manager + Supervisor + Driver:
+1. **Terminal 1 (Pi 4B QNX)** — launch Resource Manager + Supervisor + Driver (`run_guard.sh` also auto-starts `devc-serusb` if `/dev/serusb1` is not yet mounted):
 
 ```sh
 ~/qnx-can-guard/bin/run_guard.sh /dev/serusb1
+```
+
+**Expected Output**:
+
+```text
+[INFO] Starting can_guard_resmgr (v2.0)...
+[INFO] Starting ha_supervisor (v2.0) -> .../can_rx_drv (/dev/serusb1)...
+[INFO] System up! (resmgr pid=..., supervisor pid=...)
 ```
 
 2. **Terminal 2 (Pi 4B QNX)** — launch Live Dashboard:
@@ -166,12 +217,22 @@ python3 host/pc_ecu_sim.py
 ```
 
 4. **Test Bidirectional Policy Arbitration & Attacks** in `pc_ecu_sim.py`:
-   - Press **`4`** (Door UNLOCK while driving 60 km/h in D) → `0x400 DENY (REASON_UNSAFE_VEHICLE_STATE)`, Actuator stays `LOCKED`
+   - Press **`1`** (Drive at 60 km/h in D), then **`4`** (Door UNLOCK while driving) → `0x400 DENY (REASON_UNSAFE_VEHICLE_STATE)`, Actuator stays `LOCKED`
    - Press **`2`** (Park), **`7`** (UWB Relay `120 cm, -95 dBm`) → `0x410 DENY (REASON_UWB_RSSI_MISMATCH)`
    - Press **`3`** (Valid UWB Auth `120 cm, -55 dBm, flag=1`) → `0x410 ALLOW` (3.0 s one-time token issued)
    - Press **`4`** (Door UNLOCK) → `0x400 ALLOW`, Actuator switches to `UNLOCKED`, token consumed
    - Press **`6`** (Replay last `0x200`) → `0x400 DENY (REASON_DUP_SEQ)`
    - Press **`8`** (Speed Spoof 210 km/h), **`9`** (Unknown ID `0x666`), **`0`** (Per-ID Flood), **`t`** (Telemetry Stale Fail-Safe)
+
+**Expected Sample Output (`pc_ecu_sim.py`)**:
+
+```text
+[QNX RSP 0x400] seq=0x01 cmd=UNLOCK -> DENY (UNSAFE_VEHICLE_STATE) | Actuator=LOCKED
+[QNX RSP 0x410] seq=0x01 UWB_AUTH -> DENY (UWB_RSSI_MISMATCH)
+[QNX RSP 0x410] seq=0x02 UWB_AUTH -> ALLOW (OK)
+[QNX RSP 0x400] seq=0x02 cmd=UNLOCK -> ALLOW (OK) | Actuator=UNLOCKED
+[QNX RSP 0x400] seq=0x02 cmd=UNLOCK -> DENY (DUP_SEQ) | Actuator=UNLOCKED
+```
 
 5. **Test Microkernel Self-Healing (Crash + Hang)** (Terminal 4 on Pi 4B QNX):
 
@@ -182,8 +243,21 @@ sudo slay -9 can_rx_drv
 # Single Hang (freeze) injection (600 ms heartbeat timeout)
 sudo slay -s STOP can_rx_drv
 
+# Inspect POSIX Resource Manager snapshot directly
+cat /dev/can_guard | grep -E "STATUS|TOTAL_FRAMES|DRV_RESTARTS|DRV_PID|LAST_SPAWN_MS"
+
 # Automated 10x Crash + 3x Hang Min/Median/Max benchmark
 ~/qnx-can-guard/bin/bench_self_heal.sh 10 3
+```
+
+**Expected Output (`cat /dev/can_guard` after fault injection)**:
+
+```text
+STATUS=NORMAL
+TOTAL_FRAMES=4120
+DRV_RESTARTS=2
+DRV_PID=192524
+LAST_SPAWN_MS=1.08
 ```
 
 ### Measured Real-Hardware Results (Raspberry Pi 4B, QNX OS 8.0)
@@ -199,5 +273,5 @@ sudo slay -s STOP can_rx_drv
 
 ## Next Steps
 
-- Check out the [3-Minute Demo Script](DEMO_SCRIPT.md) for reproducing the full presentation flow.
+- Review the [v2.0 CAN Protocol & Policy Specification](PROTOCOL_SPEC_V2.md) for byte layouts, sequence window rules, and rate-limiting priorities.
 - Explore `qnx/can_guard_resmgr/main.c` to add custom DBC-based vehicle signals or GPIO LED hardware indicators.

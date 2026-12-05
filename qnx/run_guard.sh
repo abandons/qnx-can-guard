@@ -5,7 +5,15 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 SER_DEV="${1:-/dev/serusb1}"
 
 if [ ! -e "$SER_DEV" ]; then
-    echo "[ERROR] $SER_DEV not found. Run ~/qnx-can-guard/start_all.sh first."
+    if [ -x "$DIR/devc-serusb" ]; then
+        echo "[INFO] $SER_DEV not found; launching user-space devc-serusb for MKS CANable (16d0:117e)..."
+        sudo "$DIR/devc-serusb" -d vid=0x16d0,did=0x117e,module=cdcm -e -F -S
+        sleep 1
+    fi
+fi
+
+if [ ! -e "$SER_DEV" ]; then
+    echo "[ERROR] $SER_DEV not found. Ensure MKS CANable is plugged in and devc-serusb is copied to $DIR/."
     exit 1
 fi
 
