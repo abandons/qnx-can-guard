@@ -1,9 +1,12 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../common/can_ipc.h"
@@ -21,6 +24,13 @@ static volatile sig_atomic_t g_running = 1;
 static void on_signal(int sig) {
     (void)sig;
     g_running = 0;
+}
+
+static void sleep_ms(long ms) {
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000L;
+    nanosleep(&ts, NULL);
 }
 
 static const char *find_val(const char *buf, const char *key, char *out, size_t cap) {
@@ -226,7 +236,7 @@ int main(int argc, char **argv) {
         if (fd < 0) {
             printf("\033[H\033[JWaiting for %s (%s)...\n", GUARD_DEV_PATH, strerror(errno));
             fflush(stdout);
-            usleep(500000);
+            sleep_ms(500);
             continue;
         }
 
@@ -238,7 +248,7 @@ int main(int argc, char **argv) {
             render_dashboard(buf, 1);
         }
 
-        usleep(200000); /* 5 Hz refresh */
+        sleep_ms(200); /* 5 Hz refresh */
     }
 
     return EXIT_SUCCESS;
