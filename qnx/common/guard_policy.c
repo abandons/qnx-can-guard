@@ -615,13 +615,22 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
                 uint16_t diff = (spd_x10 > st->speed_x10)
                                     ? (uint16_t)(spd_x10 - st->speed_x10)
                                     : (uint16_t)(st->speed_x10 - spd_x10);
-                if (diff > SPEED_JUMP_MAX_X10) {
+                /* Max plausible change = margin + accel * dt, capped by the
+                 * absolute single-step limit. */
+                uint64_t dt_ns = now_ns - st->last_speed_ns;
+                uint64_t allowed = SPEED_ACCEL_MARGIN_X10 +
+                                   (SPEED_ACCEL_MAX_X10_S * dt_ns) / 1000000000ULL;
+                if (allowed > SPEED_JUMP_MAX_X10) {
+                    allowed = SPEED_JUMP_MAX_X10;
+                }
+                if (diff > allowed) {
                     st->alert_speed_spoof++;
                     st->last_alert    = ALERT_SPEED_SPOOF;
                     st->last_alert_ns = now_ns;
                     snprintf(logbuf, sizeof(logbuf),
-                             "BLOCKED SPOOF: jump %.1f -> %.1f km/h",
-                             st->speed_x10 / 10.0, spd_x10 / 10.0);
+                             "BLOCKED SPOOF: jump %.1f -> %.1f km/h in %llu ms",
+                             st->speed_x10 / 10.0, spd_x10 / 10.0,
+                             (unsigned long long)(dt_ns / 1000000ULL));
                     push_event(st, now_ns, logbuf);
                     reply->status = ALERT_SPEED_SPOOF;
                 } else {

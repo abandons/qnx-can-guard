@@ -47,17 +47,23 @@ REASON_NAMES = {
 }
 
 
+SLEW_KMH_PER_TICK = 3.0  # 30 km/h/s at the 10 Hz telemetry rate
+
+
 class VehicleSim:
     def __init__(self, bus: can.BusABC):
         self.bus = bus
         self.lock = threading.Lock()
         self.running = True
         self.telemetry_enabled = True
-        self.driving = True
-        self.speed_kmh = 60.0
-        self.gear = GEAR_D
-        self.rpm = 2200
-        self.brake = 0
+        # Boot parked (P, 0 km/h, brake ON) so the IVI opens in STANDBY and the
+        # first 0x100 frame does not look like a speed jump to the QNX guard.
+        self.driving = False
+        self.speed_kmh = 0.0
+        self.gear = GEAR_P
+        self.rpm = 0
+        self.brake = 1
+        self.out_speed = 0.0  # speed actually transmitted (slew-rate limited)
 
         # Per-CAN-ID independent sequence counters (0x00..0xFF)
         self.door_seq = 0
@@ -107,11 +113,26 @@ class VehicleSim:
                     # Smooth natural highway speed wave (54..66 km/h) + synced RPM
                     phase = tick * 0.14
                     wave = math.sin(phase) * 5.0 + math.sin(phase * 0.43) * 2.5
-                    speed = max(0.0, self.speed_kmh + wave)
+                    target = max(0.0, self.speed_kmh + wave)
+                else:
+                    target = 0.0
+
+                # Slew-rate limit (<= 30 km/h/s) so legitimate accel/decel stays
+                # within the QNX guard's physical plausibility envelope (43 km/h/s).
+                step = max(-SLEW_KMH_PER_TICK, min(SLEW_KMH_PER_TICK, target - self.out_speed))
+                self.out_speed += step
+                speed = self.out_speed
+
+                if self.driving:
                     accel = math.cos(phase) > 0.1
                     rpm = self._realistic_rpm(speed, accel=accel) + int(math.sin(tick * 0.9) * 35)
                     gear = self.gear
                     brake = self.brake
+                elif speed > 0.5:
+                    # Still decelerating to a stop: keep gear D until stopped
+                    rpm = self._realistic_rpm(speed)
+                    gear = GEAR_D
+                    brake = 1
                 else:
                     speed = 0.0
                     rpm = 780 + (15 if (tick % 8) < 4 else -15)

@@ -18,6 +18,8 @@
 #define RATE_LIMIT_DENY_TX      2u             /* Max 2 DENY(0x09) TX/s per cmd ID */
 
 #define SPEED_JUMP_MAX_X10      250u           /* 25.0 km/h in 0.1 km/h units */
+#define SPEED_ACCEL_MAX_X10_S   430u           /* 43.0 km/h/s (~12 m/s^2) physical limit */
+#define SPEED_ACCEL_MARGIN_X10  50u            /* 5.0 km/h measurement margin */
 #define SPEED_MAX_VALID_X10     2200u          /* 220.0 km/h */
 #define DOOR_UNLOCK_MAX_SPD_X10 50u            /* 5.0 km/h */
 #define RPM_MAX_VALID           8000u

@@ -188,6 +188,11 @@ int main(int argc, char **argv) {
 
         for (ssize_t i = 0; i < n; i++) {
             char c = rx_chunk[i];
+            if (c == '\a') {
+                /* CANable firmware error indicator (BELL, no CR): drop it so it
+                 * cannot corrupt the head of the next valid t... frame. */
+                continue;
+            }
             if (c == '\r' || c == '\n') {
                 if (line_pos > 0) {
                     line[line_pos] = '\0';

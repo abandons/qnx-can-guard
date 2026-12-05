@@ -127,6 +127,41 @@ static void test_telemetry_stale_and_speed_spoof(void) {
     printf("[PASS] test_telemetry_stale_and_speed_spoof\n");
 }
 
+static void test_speed_acceleration_normalization(void) {
+    guard_state_t st;
+    guard_reply_t rep;
+    guard_policy_init(&st, SEC(1));
+
+    can_frame_msg_t s600 = make_speed_gear(600, GEAR_D);
+    guard_policy_process_frame(&st, &s600, SEC(2), &rep);
+    assert(rep.status == ALERT_NONE);
+
+    /* 20 km/h drop in 100 ms (< 25 km/h step cap but > 9.3 km/h allowed) -> SPOOF */
+    can_frame_msg_t s400 = make_speed_gear(400, GEAR_D);
+    guard_policy_process_frame(&st, &s400, SEC(2) + MS(100), &rep);
+    assert(rep.status == ALERT_SPEED_SPOOF);
+    assert(st.speed_x10 == 600u);
+
+    /* Gentle 3 km/h step in 100 ms -> OK */
+    can_frame_msg_t s630 = make_speed_gear(630, GEAR_D);
+    guard_policy_process_frame(&st, &s630, SEC(2) + MS(200), &rep);
+    assert(rep.status == ALERT_NONE);
+    assert(st.speed_x10 == 630u);
+
+    /* Same 20 km/h change but over 1 s (allowed 48 -> capped 25) -> OK */
+    can_frame_msg_t s830 = make_speed_gear(830, GEAR_D);
+    guard_policy_process_frame(&st, &s830, SEC(3) + MS(200), &rep);
+    assert(rep.status == ALERT_NONE);
+    assert(st.speed_x10 == 830u);
+
+    /* Absolute single-step cap still applies even after long gap (<2 s) */
+    can_frame_msg_t s1130 = make_speed_gear(1130, GEAR_D);
+    guard_policy_process_frame(&st, &s1130, SEC(4) + MS(100), &rep);
+    assert(rep.status == ALERT_SPEED_SPOOF);
+    assert(st.speed_x10 == 830u);
+    printf("[PASS] test_speed_acceleration_normalization\n");
+}
+
 static void test_uwb_and_door_arbitration_lifecycle(void) {
     guard_state_t st;
     guard_reply_t rep;
@@ -287,6 +322,7 @@ int main(void) {
     test_slcan_codec();
     test_self_tx_and_unknown_id();
     test_telemetry_stale_and_speed_spoof();
+    test_speed_acceleration_normalization();
     test_uwb_and_door_arbitration_lifecycle();
     test_per_id_rate_limit_and_auto_clear();
     test_three_stage_self_healing_and_state_retention();
