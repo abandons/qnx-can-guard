@@ -108,29 +108,38 @@ t12381122334455667788
 
 ---
 
-## 6. 交叉編譯並部署 QNX-CAN-Guard
+## 6. 單元測試、交叉編譯並部署 QNX-CAN-Guard
 
-### 在 Linux 主機編譯
+### 先執行本機單元測試（選配，macOS / Linux）
 
 ```bash
 git clone https://github.com/abandons/qnx-can-guard.git
 cd qnx-can-guard
+make -C qnx test
+```
+
+6 組安全政策與 SLCAN 編解碼單元測試以 `-std=c99 -Wall -Wextra -Werror` 編譯執行，驗證雙向仲裁、一次性 UWB 憑證 TTL、遙測 Fail-Safe、Per-ID 限流與三段式自癒狀態保留。
+
+### 在 Linux 主機交叉編譯（QNX SDP 8.0）
+
+```bash
 bash -c 'source /share/develop/dev-tools/qnx800/qnxsdp-env.sh && make -C qnx'
 ```
 
-確認 4 支產物皆為 `ARM aarch64` QNX 執行檔（`interpreter /usr/lib/ldqnx-64.so.2`），傳送至 Pi 4B：
+確認 4 支產物皆為 `ARM aarch64` QNX 執行檔（`interpreter /usr/lib/ldqnx-64.so.2`），連同啟動與壓測腳本傳送至 Pi 4B：
 
 ```bash
-scp qnx/build/* qnx/run_guard.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
+scp qnx/build/can_guard_resmgr qnx/build/can_rx_drv qnx/build/ha_supervisor qnx/build/guard_cli \
+    qnx/run_guard.sh qnx/bench_self_heal.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
 ```
 
-### QNX 微核心四行程架構總覽
+### QNX 微核心四行程架構總覽（v2.0）
 
 | 行程名稱 | 職責 | 採用的 QNX 核心技術 |
 | :--- | :--- | :--- |
-| `can_guard_resmgr` | 4 大安全規則引擎與狀態核心 | **Resource Manager**（`resmgr_attach` 掛載 `/dev/can_guard` ＋ `message_attach`） |
-| `can_rx_drv` | 讀取 `/dev/serusb1` 並解析 SLCAN | **原生 IPC**（直接對 `open("/dev/can_guard")` 呼叫 `MsgSend`） |
-| `ha_supervisor` | 故障偵測與 ~1 ms 自動重啟 | **即時優先權**（`sched_setscheduler`）＋ `posix_spawn` ＋ `CLOCK_MONOTONIC` |
+| `can_guard_resmgr` | v2.0 安全政策與仲裁引擎（`guard_policy.c`） | **Resource Manager**（`resmgr_attach` 掛載 `/dev/can_guard` ＋ `message_attach`） |
+| `can_rx_drv` | `poll()` SLCAN 雙向收發 ＋ 200 ms 心跳 | **原生同步 IPC**（`MsgSend`/`MsgReply` 直接攜帶 `0x400`/`0x410` 回傳封包） |
+| `ha_supervisor` | Crash（`SIGCHLD`）＋ 600 ms Hang 自動重啟 | **即時優先權**（`sched_setscheduler`）＋ `posix_spawn` ＋ `CLOCK_MONOTONIC` |
 | `guard_cli` | 即時 ANSI 彩色終端儀表板 | 標準 POSIX `open()` / `read()` 讀取 `/dev/can_guard` |
 
 > **踩坑筆記 #4：`io_read()` 中的 `RESMGR_OCB_T` 與 Stack Buffer**
@@ -138,7 +147,7 @@ scp qnx/build/* qnx/run_guard.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
 
 ---
 
-## 7. 執行實機入侵偵測與微核心自癒測試
+## 7. 執行實機政策仲裁與微核心自癒測試
 
 1. **終端 1（Pi 4B QNX）** — 啟動 Resource Manager ＋ Supervisor ＋ 驅動：
 
@@ -152,22 +161,31 @@ scp qnx/build/* qnx/run_guard.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
 ~/qnx-can-guard/bin/guard_cli
 ```
 
-3. **終端 3（Linux 主機）** — 啟動車端 ECU 模擬器：
+3. **終端 3（Linux 主機）** — 啟動車端 ECU 與車門執行器模擬器：
 
 ```bash
 python3 host/pc_ecu_sim.py
 ```
 
-4. **依序測試 4 大安全規則**：
-   - 按 **`3`**（60 km/h D 檔強行解鎖車門）→ 觸發 `SAFE_LOCK` 攔截
-   - 按 **`5`**（車速瞬間偽造跳至 210 km/h）→ 觸發 `SPOOF_ALERT`，儀表板車速不受污染
-   - 按 **`6`**（未授權 ID `0x666`）→ 觸發 `UNKNOWN_ID` 白名單攔截
-   - 按 **`7`**（80 筆 Flood DoS 洪泛攻擊）→ 觸發 `FLOOD_ALERT`（> 50 msg/s），停止攻擊 5 秒後自動回復綠燈 `NORMAL`
+4. **依序測試雙向仲裁與各項安全規則**：
+   - 按 **`4`**（60 km/h D 檔強行解鎖）→ 收到 `0x400 DENY (REASON_UNSAFE_VEHICLE_STATE)`，模擬車門維持 `LOCKED`
+   - 按 **`2`**（停車 P 檔）→ 按 **`7`**（模擬 UWB 中繼 `120 cm, -95 dBm`）→ `0x410 DENY (REASON_UWB_RSSI_MISMATCH)`
+   - 按 **`3`**（合法 UWB 授權 `120 cm, -55 dBm, flag=1`）→ `0x410 ALLOW`（核發 3.0 秒一次性憑證）
+   - 按 **`4`**（解鎖車門）→ `0x400 ALLOW`，執行器切為 `UNLOCKED`，憑證立即消費
+   - 按 **`6`**（重放上一筆 `0x200`）→ `0x400 DENY (REASON_DUP_SEQ)`
+   - 按 **`8`**（車速偽造 210 km/h）、**`9`**（未知 ID `0x666`）、**`0`**（Per-ID Flood）、**`t`**（遙測過期 Fail-Safe）
 
-5. **壓軸測試：微核心毫秒級自癒**（終端 4，Pi 4B QNX）：
+5. **壓軸測試：微核心 Crash ＋ Hang 自癒與自動化壓測**（終端 4，Pi 4B QNX）：
 
 ```sh
+# 單次 Crash 測試
 sudo slay -9 can_rx_drv
+
+# 單次 Hang（凍結）測試（600 ms 心跳逾時觸發）
+sudo slay -s STOP can_rx_drv
+
+# 自動化 10 次 Crash + 3 次 Hang Min/Median/Max 基準測試
+~/qnx-can-guard/bin/bench_self_heal.sh 10 3
 ```
 
 ### 實機量測數據（Raspberry Pi 4B + QNX OS 8.0）

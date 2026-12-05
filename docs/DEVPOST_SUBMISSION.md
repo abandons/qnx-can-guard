@@ -1,8 +1,8 @@
-# Devpost Submission Draft — QNX-CAN-Guard
+# Devpost Submission Draft — QNX-CAN-Guard (v2.0)
 
 > [English](DEVPOST_SUBMISSION.md) | [繁體中文對照版](DEVPOST_SUBMISSION.zh-TW.md)
 >
-> Ready-to-paste draft for the **QNX Global Hackathon 2026** Devpost submission form. Update the final benchmark numbers and YouTube link once v2.0 testing and video recording are complete.
+> Ready-to-paste draft for the **QNX Global Hackathon 2026** Devpost submission form. After running `bench_self_heal.sh 10 3` on Pi 4B, replace the `[TODO]` benchmark placeholders and attach your YouTube link.
 
 ---
 
@@ -10,7 +10,7 @@
 **QNX-CAN-Guard**
 
 ## Tagline (Elevator Pitch)
-Self-healing vehicle CAN safety policy & arbitration prototype on QNX OS 8.0 (Raspberry Pi 4B + physical CAN bus) with microkernel process isolation, `/dev/can_guard` Resource Manager, and ~1.1 ms driver spawn recovery.
+Self-healing vehicle CAN safety policy & bidirectional arbitration prototype on QNX OS 8.0 (Raspberry Pi 4B + physical CAN bus) with `/dev/can_guard` Resource Manager, two-stage UWB policy tokens, and Crash + 600 ms Hang recovery.
 
 ## Target Categories & Special Prizes
 - **Primary Track**: Automotive and Mobility
@@ -19,50 +19,54 @@ Self-healing vehicle CAN safety policy & arbitration prototype on QNX OS 8.0 (Ra
 ---
 
 ## Inspiration
-In modern automotive architectures, Electronic Control Units (ECUs) rely heavily on the Controller Area Network (CAN) bus for safety-critical telemetry and control. However, legacy CAN lacks native authentication, leaving vehicles vulnerable to injected commands, spoofed sensor values, and bus-flooding anomalies. Equally critical is **software fault containment**: if a low-level CAN driver crashes or hangs under malformed traffic, a monolithic architecture risks taking down the safety monitoring pipeline along with it.
+In modern automotive architectures, Electronic Control Units (ECUs) rely heavily on the Controller Area Network (CAN) bus for safety-critical telemetry and control. However, legacy CAN lacks native authentication, leaving vehicles vulnerable to injected commands, replay attacks, spoofed sensor values, and bus-flooding anomalies. Equally critical is **software fault containment**: if a low-level CAN driver crashes or silently hangs under malformed traffic, a monolithic architecture risks taking down the entire safety pipeline along with it.
 
-We built **QNX-CAN-Guard** to demonstrate how **QNX OS 8.0** addresses both challenges on real physical CAN hardware: isolating untrusted bus I/O into a user-space driver, running a deterministic safety policy engine inside a POSIX Resource Manager (`/dev/can_guard`), and supervising driver health for millisecond-level self-healing.
+We built **QNX-CAN-Guard** to demonstrate how **QNX OS 8.0** addresses both challenges on real physical CAN hardware: isolating untrusted bus I/O into a user-space driver, running a deterministic safety policy & arbitration engine inside a POSIX Resource Manager (`/dev/can_guard`), and supervising driver health for both crash and hang self-healing.
 
 ## What It Does
-Running on an isolated physical 500 kbps CAN bench (**Linux Host with PCAN-USB FD** ↔ **Twisted Pair + Dual 120 Ω Termination** ↔ **MKS CANable V2.0 Pro S on Raspberry Pi 4B running QNX OS 8.0**), QNX-CAN-Guard operates as a **CAN Safety Policy Engine & Arbitration Prototype**:
+Running on an isolated physical 500 kbps CAN bench (**Linux Host with PCAN-USB FD** ↔ **Twisted Pair + Dual 120 Ω Termination** ↔ **MKS CANable V2.0 Pro S on Raspberry Pi 4B running QNX OS 8.0**), QNX-CAN-Guard operates as a **Bidirectional CAN Safety Policy & Arbitration Prototype**:
 
-1. **Real-Time Vehicle Telemetry & Safety Policy Enforcement**:
-   - **Whitelist Enforcement (`UNKNOWN_ID`)**: Drops unauthorized CAN IDs (e.g., `0x666`).
-   - **Unsafe Door Unlock Prevention (`SAFE_LOCK`)**: Denies door unlock requests (`0x200`) while driving (`Gear != P` or `Speed >= 5.0 km/h`).
-   - **Speed Plausibility Check (`SPOOF_ALERT`)**: Rejects physically impossible speed jumps (`> 25.0 km/h` per step, e.g., `58.5 -> 210.0 km/h`) without corrupting telemetry.
-   - **Bus Rate Anomaly Detection (`FLOOD_ALERT`)**: Sliding 1-second window detects abnormal bursts (`> 50 msg/s` in v1.0; per-CAN-ID thresholds in v2.0) and auto-recovers the status banner after 5 quiet seconds while preserving full audit counts.
-2. **POSIX Resource Manager Interface (`/dev/can_guard`)**:
-   - Any external tool or dashboard (`guard_cli`, or simply `cat /dev/can_guard`) inspects real-time vehicle state, security events, and high-availability metrics via standard POSIX `open()`/`read()`.
-3. **Microkernel Self-Healing (`ha_supervisor`)**:
-   - Runs at elevated real-time priority to supervise `can_rx_drv`. When the driver is forcibly terminated (`sudo slay -9 can_rx_drv`), `ha_supervisor` detects the crash and spawns a fresh driver instance in **~1.1 ms** (measured via `CLOCK_MONOTONIC`: `1.08 ms` and `1.17 ms` in v1.0 verification). Throughout driver restarts, `can_guard_resmgr` never crashes and retains all accumulated frame counts, alert counters, and audit history.
+1. **Bidirectional CAN Policy Arbitration (`0x200`/`0x210` → `0x400`/`0x410`)**:
+   - Evaluates commands synchronously and transmits `ALLOW`/`DENY` decisions with formal `reason_code` enums (`0x00–0x09`) back onto the physical CAN bus. The host-side simulated door actuator unlocks **only** upon receiving `0x400 ALLOW`.
+   - Enforces **per-CAN-ID transaction sequence numbers (`seq`)** with natural `0xFF → 0x00` wrap-around to block replay attacks (`REASON_DUP_SEQ`).
+2. **Two-Stage Synthetic UWB Authorization & Telemetry Fail-Safe**:
+   - `0x210` (Synthetic UWB Ranging Policy Input) checks distance (`≤ 300 cm`), near-range RSSI consistency (`≤ 150 cm & ≥ -85 dBm`), and `auth_flag == 1`, issuing a **one-time 3.0 s TTL token** that is immediately consumed upon `0x200 UNLOCK`.
+   - Enforces a **1,000 ms telemetry freshness Fail-Safe**: if `0x100` (Speed/Gear) is missing or stale, all `UNLOCK` requests are denied (`REASON_TELEMETRY_STALE`), while `LOCK` remains unconditionally allowed.
+3. **Plausibility, Whitelist & Per-ID Rate Limiting**:
+   - Rejects out-of-range speed (`> 220 km/h`), invalid gear, or sudden jumps (`> 25 km/h` within 2 s) as `SPOOF_ALERT`.
+   - Silently drops unknown IDs (`UNKNOWN_ID`, no `0x4xx` reflection to prevent amplification).
+   - Tracks 1-second sliding windows per CAN ID (`> 25/s` telemetry, `> 10/s` command/unknown) with `≤ 2/s` DENY reply throttling and automatic 5-second recovery to `NORMAL`.
+4. **Microkernel Self-Healing for Both Crash & Hang (`ha_supervisor`)**:
+   - Combines `SIGCHLD` self-pipe notification (for ~1 ms crash respawn) with a `200 ms` driver heartbeat pipe (`600 ms` hang timeout via `sudo slay -s STOP can_rx_drv`).
+   - Measures **3-stage recovery latency** via `CLOCK_MONOTONIC` (`Spawn Call`, `Driver Ready`, and `End-to-End RX Recovery`) while `/dev/can_guard` remains online with **zero state or counter loss**.
 
 ## How We Built It
-- **Cross-Compilation**: QNX SDP 8.0 (`qcc -Vgcc_ntoaarch64le`) on an x86_64 Linux Mint host, targeting the official QNX 8.0 Quick Start Image for Raspberry Pi 4B.
-- **User-Space USB Driver Bring-Up**: Instead of rebuilding a kernel for the MKS CANable (USB CDC-ACM), we copied QNX's prebuilt `aarch64le/sbin/devc-serusb` binary directly from SDP 8.0 and launched it in user space targeting `vid=0x16d0,did=0x117e,module=cdcm`, instantly exposing `/dev/serusb1`.
-- **Isolated Multi-Process Architecture**:
-  - `can_rx_drv`: Configures `/dev/serusb1` (raw mode, 500 kbps SLCAN), parses frames, and forwards them via native QNX **`MsgSend()`** directly to `/dev/can_guard`.
-  - `can_guard_resmgr`: Built with `dispatch_create()`, `resmgr_attach()`, and `message_attach()`, handling both POSIX `io_read()` and custom QNX IPC messages in a single clean server.
-  - `ha_supervisor`: Uses `sched_setscheduler()`, `posix_spawn()`, and `CLOCK_MONOTONIC` to detect faults and report recovery metrics back to `/dev/can_guard`.
-  - `guard_cli`: 5 Hz ANSI dashboard reading `/dev/can_guard`.
-  - `host/pc_ecu_sim.py`: Interactive Linux `python-can` (SocketCAN `can0`) ECU simulator and attack injector.
+- **Cross-Compilation & Host Unit Testing**: QNX SDP 8.0 (`qcc -Vgcc_ntoaarch64le`) on Linux targeting the official RPi 4B QNX 8.0 Quick Start Image, plus a decoupled pure-C99 policy module (`qnx/common/guard_policy.c`) verified with `-Wall -Wextra -Werror` host-side unit tests (`make -C qnx test`).
+- **User-Space USB Driver Bring-Up**: Copied QNX's prebuilt `aarch64le/sbin/devc-serusb` directly from SDP 8.0 and launched it in user space (`vid=0x16d0,did=0x117e,module=cdcm`) to expose `/dev/serusb1` without rebuilding a kernel.
+- **Isolated Multi-Process Design**:
+  - `can_rx_drv`: `poll()`-driven SLCAN RX/TX driver with `200 ms` heartbeat, `MSG_DRV_READY` notification, and synchronous `MsgSend`/`MsgReply` round-trip to `/dev/can_guard`.
+  - `can_guard_resmgr`: POSIX Resource Manager (`dispatch_create`, `resmgr_attach`, `message_attach`) exposing live snapshots at `/dev/can_guard`.
+  - `ha_supervisor`: Elevated real-time priority supervisor (`sched_setscheduler`, `posix_spawn`, `SIGCHLD` + heartbeat pipe) with automated benchmark script (`qnx/bench_self_heal.sh`).
+  - `guard_cli` & `host/pc_ecu_sim.py`: 5 Hz ANSI dashboard and interactive Linux SocketCAN ECU/actuator simulator.
 
 ## Challenges We Ran Into
-1. **Missing `devc-serusb` in the Quick Start Image**: The QNX USB stack detected the CANable adapter (`0x16d0:0x117e`), but no `/dev/serusb*` node appeared. Discovering that we could deploy `devc-serusb` as a standalone user-space binary directly from SDP 8.0 turned into our favorite demonstration of QNX's microkernel design.
-2. **Wi-Fi Configuration Path on QNX 8.0 RPi 4**: Editing `/boot/wpa_supplicant.conf` had no effect until we inspected running processes with `sudo pidin ar` and found `wpa_supplicant` actually reads `/data/var/etc/settings/wpa_supplicant.conf`.
-3. **Resource Manager `io_read()` Pitfalls**: Correctly typing `RESMGR_OCB_T` to `iofunc_ocb_t *` and replying via `MsgReply()` + `_RESMGR_NOREPLY` instead of pointing `SETIOV` at a stack-local buffer.
-4. **Shell Compatibility**: `qnxsdp-env.sh` requires Bash semantics rather than `zsh`, which we documented clearly in our Codelab so other developers avoid the same snag.
+1. **Missing `devc-serusb` in the Quick Start Image**: Solved by deploying `devc-serusb` as a standalone user-space binary directly from SDP 8.0—a textbook showcase of QNX's microkernel architecture.
+2. **Wi-Fi Config Path on QNX 8.0 RPi 4**: Found via `sudo pidin ar` that `wpa_supplicant` reads `/data/var/etc/settings/wpa_supplicant.conf` rather than `/boot/`.
+3. **Resource Manager `io_read()` Safety**: Cast `RESMGR_OCB_T *` to `iofunc_ocb_t *` and replied via `MsgReply()` + `_RESMGR_NOREPLY` instead of pointing `SETIOV` at stack-local buffers.
+4. **Zero-Latency Crash Detection Alongside Hang Detection**: Used a non-blocking `SIGCHLD` self-pipe multiplexed with the heartbeat pipe in `poll()`, preserving ~1 ms crash spawn latency while cleanly catching `SIGSTOP` hangs at 600 ms.
 
 ## Accomplishments That We're Proud Of
-- **100% Real Physical CAN Bus Verification**: End-to-end 500 kbps communication between PCAN-USB FD and QNX 8.0 on Raspberry Pi 4B over `4,000+` frames at a steady `20 msg/s`.
-- **Sub-2ms Driver Spawn Recovery**: Verified live `sudo slay -9 can_rx_drv` fault injection recovering in `1.08 ms` and `1.17 ms` while `/dev/can_guard` remained uninterrupted with zero reset of accumulated counters.
-- **Bilingual Step-by-Step Codelab**: Published complete English and Traditional Chinese Codelabs (`docs/CODELAB_RPI4_QNX8.md`) capturing every real bring-up pitfall and fix.
+- **100% Real Physical CAN Bus Verification**: End-to-end 500 kbps communication between PCAN-USB FD and QNX 8.0 on Raspberry Pi 4B over `4,000+` frames at `20 msg/s`.
+- **Verified Self-Healing Benchmarks**:
+  - v1.0 `sudo slay -9 can_rx_drv`: `1.08 ms` and `1.17 ms` spawn recovery with zero state reset.
+  - v2.0 `bench_self_heal.sh 10 3` (Pi 4B QNX 8.0): `[TODO: paste Min/Median/Max for Crash Spawn/Ready/E2E & Hang Detect/Spawn/Ready/E2E]`.
+- **Complete Bilingual Engineering Package**: Open-source C/Python codebase, 6 host-side unit test suites (`make -C qnx test`), formal v2.0 protocol spec, and bilingual RPi 4B QNX 8.0 Codelab (`docs/CODELAB_RPI4_QNX8.md`).
 
 ## What We Learned
-- How cleanly QNX's microkernel separates driver bring-up, IPC, and POSIX device presentation—enabling rapid fault isolation and recovery without kernel rebuilds.
-- The importance of precise engineering boundaries: clearly distinguishing a single-bus safety policy & arbitration prototype from a dual-bus inline hardware gateway, and measuring both spawn call latency and end-to-end RX recovery transparently.
+- How cleanly QNX's microkernel decouples user-space drivers, synchronous IPC, and POSIX device interfaces—making both crash and hang fault containment straightforward without kernel rebuilds.
+- The value of transparent engineering boundaries: clearly distinguishing a single-bus policy arbitration prototype from a dual-bus inline hardware gateway, and separating `Spawn`, `Driver Ready`, and `End-to-End RX` recovery latencies.
 
-## What's Next for QNX-CAN-Guard (v2.0 Roadmap)
-- **Bidirectional CAN Arbitration (`0x2xx` CMD → `0x4xx` RSP)** with per-ID transaction sequence numbers (`seq`), formal `reason_code` enums, and telemetry freshness fail-safe (`1,000 ms` timeout).
-- **Synthetic UWB Ranging Policy Simulation (`0x210` → `0x410`)** with one-time 3-second TTL authorization tokens to demonstrate relay-risk policy checks.
-- **Hang Detection (`sudo slay -s STOP can_rx_drv`)** via driver heartbeat progress monitoring and a 10+ run `Min / Median / Max` latency benchmark.
-- **Dual-Bus Hardware Extension**: Adding a second isolated CAN interface to evolve from a single-bus arbitration prototype into an inline physical Security Gateway.
+## What's Next for QNX-CAN-Guard
+- **Dual-Bus Inline Hardware Gateway**: Add a second isolated CAN interface on Pi 4B to physically filter frames before forwarding between external and internal vehicle networks.
+- **Cryptographic SecOC (AES-CMAC)**: Upgrade sequence numbers with hardware-backed MAC verification aligned with AUTOSAR SecOC.
+- **Real UWB Hardware Integration**: Connect a physical IEEE 802.15.4z UWB ranging module (e.g., NXP NCJ29D6) to feed live STS ranging telemetry into `0x210`.

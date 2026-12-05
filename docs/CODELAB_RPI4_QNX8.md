@@ -108,37 +108,46 @@ Press `Ctrl+C` on QNX once verified.
 
 ---
 
-## 6. Build & Deploy QNX-CAN-Guard
+## 6. Build, Unit-Test & Deploy QNX-CAN-Guard
 
-### Cross-Compile on Linux Host
+### Run Host-Side Unit Tests (Optional, macOS / Linux)
 
 ```bash
 git clone https://github.com/abandons/qnx-can-guard.git
 cd qnx-can-guard
+make -C qnx test
+```
+
+All 6 policy & SLCAN codec test suites compile with `-std=c99 -Wall -Wextra -Werror` and verify bidirectional arbitration, one-time UWB TTL tokens, telemetry fail-safe, per-ID rate limits, and 3-stage self-healing retention.
+
+### Cross-Compile on Linux Host (QNX SDP 8.0)
+
+```bash
 bash -c 'source /share/develop/dev-tools/qnx800/qnxsdp-env.sh && make -C qnx'
 ```
 
-Verify that all 4 binaries are `ARM aarch64` QNX executables (`interpreter /usr/lib/ldqnx-64.so.2`), then copy them to Pi 4B:
+Verify that all 4 binaries are `ARM aarch64` QNX executables (`interpreter /usr/lib/ldqnx-64.so.2`), then copy them along with the helper scripts to Pi 4B:
 
 ```bash
-scp qnx/build/* qnx/run_guard.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
+scp qnx/build/can_guard_resmgr qnx/build/can_rx_drv qnx/build/ha_supervisor qnx/build/guard_cli \
+    qnx/run_guard.sh qnx/bench_self_heal.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
 ```
 
 ### How the QNX-Specific Architecture Works
 
 | Process | Role | QNX Technology Used |
 | :--- | :--- | :--- |
-| `can_guard_resmgr` | Safety rules engine & state store | **Resource Manager** (`resmgr_attach` → `/dev/can_guard`, `message_attach`) |
-| `can_rx_drv` | SLCAN `/dev/serusb1` reader & parser | **Native IPC** (`MsgSend` directly over `open("/dev/can_guard")`) |
-| `ha_supervisor` | Fault detection & ~1 ms auto-respawn | **Real-Time Priority** (`sched_setscheduler`) + `posix_spawn` + `CLOCK_MONOTONIC` |
-| `guard_cli` | Real-time ANSI telemetry dashboard | Standard POSIX `open()` / `read()` on `/dev/can_guard` |
+| `can_guard_resmgr` | v2.0 safety policy & arbitration engine (`guard_policy.c`) | **Resource Manager** (`resmgr_attach` → `/dev/can_guard`, `message_attach`) |
+| `can_rx_drv` | `poll()`-driven SLCAN RX/TX + 200 ms heartbeat | **Native Synchronous IPC** (`MsgSend`/`MsgReply` returning `0x400`/`0x410` TX frames) |
+| `ha_supervisor` | Crash (`SIGCHLD`) + 600 ms Hang recovery | **Real-Time Priority** (`sched_setscheduler`) + `posix_spawn` + `CLOCK_MONOTONIC` |
+| `guard_cli` | Real-time ANSI telemetry & arbitration dashboard | Standard POSIX `open()` / `read()` on `/dev/can_guard` |
 
 > **Pitfall #4 — `RESMGR_OCB_T` and Stack Buffers in `io_read()`**:
 > Always cast `RESMGR_OCB_T *` to `iofunc_ocb_t *` (or define `RESMGR_OCB_T` before including `<sys/iofunc.h>`), and reply with `MsgReply()` + `return _RESMGR_NOREPLY;` (or a persistent buffer) rather than pointing `SETIOV` at a stack-local buffer.
 
 ---
 
-## 7. Run Live Intrusion Detection & Self-Healing Tests
+## 7. Run Live Policy Arbitration & Self-Healing Tests
 
 1. **Terminal 1 (Pi 4B QNX)** — launch Resource Manager + Supervisor + Driver:
 
@@ -152,22 +161,31 @@ scp qnx/build/* qnx/run_guard.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
 ~/qnx-can-guard/bin/guard_cli
 ```
 
-3. **Terminal 3 (Linux Host)** — start the ECU Simulator:
+3. **Terminal 3 (Linux Host)** — start the ECU Simulator & Door Actuator Receiver:
 
 ```bash
 python3 host/pc_ecu_sim.py
 ```
 
-4. **Test All 4 Safety Rules** in `pc_ecu_sim.py`:
-   - Press **`3`** (Door UNLOCK while driving 60 km/h in D) → `SAFE_LOCK` (blocked)
-   - Press **`5`** (Speed spoof jump to 210 km/h) → `SPOOF_ALERT` (dashboard speed unaffected)
-   - Press **`6`** (Unauthorized ID `0x666`) → `UNKNOWN_ID` (blocked)
-   - Press **`7`** (80-frame Flood burst) → `FLOOD_ALERT` (> 50 msg/s), auto-returns to `NORMAL` after 5 quiet seconds
+4. **Test Bidirectional Policy Arbitration & Attacks** in `pc_ecu_sim.py`:
+   - Press **`4`** (Door UNLOCK while driving 60 km/h in D) → `0x400 DENY (REASON_UNSAFE_VEHICLE_STATE)`, Actuator stays `LOCKED`
+   - Press **`2`** (Park), **`7`** (UWB Relay `120 cm, -95 dBm`) → `0x410 DENY (REASON_UWB_RSSI_MISMATCH)`
+   - Press **`3`** (Valid UWB Auth `120 cm, -55 dBm, flag=1`) → `0x410 ALLOW` (3.0 s one-time token issued)
+   - Press **`4`** (Door UNLOCK) → `0x400 ALLOW`, Actuator switches to `UNLOCKED`, token consumed
+   - Press **`6`** (Replay last `0x200`) → `0x400 DENY (REASON_DUP_SEQ)`
+   - Press **`8`** (Speed Spoof 210 km/h), **`9`** (Unknown ID `0x666`), **`0`** (Per-ID Flood), **`t`** (Telemetry Stale Fail-Safe)
 
-5. **Test Microkernel Self-Healing** (Terminal 4 on Pi 4B QNX):
+5. **Test Microkernel Self-Healing (Crash + Hang)** (Terminal 4 on Pi 4B QNX):
 
 ```sh
+# Single Crash injection
 sudo slay -9 can_rx_drv
+
+# Single Hang (freeze) injection (600 ms heartbeat timeout)
+sudo slay -s STOP can_rx_drv
+
+# Automated 10x Crash + 3x Hang Min/Median/Max benchmark
+~/qnx-can-guard/bin/bench_self_heal.sh 10 3
 ```
 
 ### Measured Real-Hardware Results (Raspberry Pi 4B, QNX OS 8.0)
