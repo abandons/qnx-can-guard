@@ -1,6 +1,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,9 +14,11 @@
 #include <sys/neutrino.h>
 
 #include "../common/can_ipc.h"
+#include "../common/slcan_codec.h"
 
 #define DEFAULT_SERIAL_DEV "/dev/serusb1"
 #define LINE_BUF_MAX       128
+#define HB_INTERVAL_NS     200000000ULL /* 200 ms heartbeat */
 
 static volatile sig_atomic_t g_running = 1;
 
@@ -28,58 +31,6 @@ static uint64_t now_monotonic_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-}
-
-static int hex_val(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
-    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
-    return -1;
-}
-
-/*
- * Parse standard 11-bit SLCAN frame:
- *   t<III><L><DD...>  (e.g. t12381122334455667788)
- * Returns 0 on success, -1 on invalid/ignored line.
- */
-static int parse_slcan_line(const char *line, can_frame_msg_t *out) {
-    size_t len = strlen(line);
-    if (len < 5) {
-        return -1;
-    }
-
-    if (line[0] != 't') {
-        return -1;
-    }
-
-    int h0 = hex_val(line[1]);
-    int h1 = hex_val(line[2]);
-    int h2 = hex_val(line[3]);
-    int dlc = hex_val(line[4]);
-    if (h0 < 0 || h1 < 0 || h2 < 0 || dlc < 0 || dlc > 8) {
-        return -1;
-    }
-
-    if (len < (size_t)(5 + dlc * 2)) {
-        return -1;
-    }
-
-    memset(out, 0, sizeof(*out));
-    out->type   = MSG_CAN_FRAME;
-    out->can_id = (uint32_t)((h0 << 8) | (h1 << 4) | h2);
-    out->dlc    = (uint8_t)dlc;
-
-    for (int i = 0; i < dlc; i++) {
-        int hi = hex_val(line[5 + i * 2]);
-        int lo = hex_val(line[5 + i * 2 + 1]);
-        if (hi < 0 || lo < 0) {
-            return -1;
-        }
-        out->data[i] = (uint8_t)((hi << 4) | lo);
-    }
-
-    out->rx_ns = now_monotonic_ns();
-    return 0;
 }
 
 static int open_slcan_port(const char *dev_path) {
@@ -122,11 +73,55 @@ static int connect_guard(void) {
     return -1;
 }
 
+static void notify_guard_ready(int guard_fd) {
+    drv_ready_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.type      = MSG_DRV_READY;
+    msg.child_pid = (uint32_t)getpid();
+    msg.ready_ns  = now_monotonic_ns();
+
+    guard_reply_t reply;
+    if (MsgSend(guard_fd, &msg, sizeof(msg), &reply, sizeof(reply)) == -1) {
+        perror("MsgSend(MSG_DRV_READY)");
+    }
+}
+
+static void send_heartbeat(int hb_fd) {
+    if (hb_fd < 0) {
+        return;
+    }
+    const uint8_t beat = 'H';
+    ssize_t w = write(hb_fd, &beat, 1);
+    (void)w;
+}
+
+static void transmit_slcan_reply(int ser_fd, const guard_reply_t *reply) {
+    if (!reply->has_tx_frame) {
+        return;
+    }
+    char tx_buf[32];
+    int len = slcan_format_frame(reply->tx_can_id, reply->tx_dlc,
+                                 reply->tx_data, tx_buf, sizeof(tx_buf));
+    if (len > 0) {
+        ssize_t w = write(ser_fd, tx_buf, (size_t)len);
+        (void)w;
+    }
+}
+
 int main(int argc, char **argv) {
     const char *serial_dev = (argc > 1) ? argv[1] : DEFAULT_SERIAL_DEV;
+    int hb_fd = (argc > 2) ? atoi(argv[2]) : -1;
 
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
+    signal(SIGPIPE, SIG_IGN);
+
+    if (hb_fd >= 0) {
+        int flags = fcntl(hb_fd, F_GETFL, 0);
+        if (flags >= 0) {
+            fcntl(hb_fd, F_SETFL, flags | O_NONBLOCK);
+        }
+    }
 
     int guard_fd = connect_guard();
     if (guard_fd < 0) {
@@ -141,8 +136,13 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    printf("[can_rx_drv] online pid=%d dev=%s -> %s\n",
-           (int)getpid(), serial_dev, GUARD_DEV_PATH);
+    /* Report driver ready (Stage 2 latency) and emit initial heartbeat */
+    notify_guard_ready(guard_fd);
+    send_heartbeat(hb_fd);
+    uint64_t last_hb_ns = now_monotonic_ns();
+
+    printf("[can_rx_drv] v2.0 online pid=%d dev=%s hb_fd=%d -> %s\n",
+           (int)getpid(), serial_dev, hb_fd, GUARD_DEV_PATH);
     fflush(stdout);
 
     char rx_chunk[64];
@@ -150,6 +150,30 @@ int main(int argc, char **argv) {
     size_t line_pos = 0;
 
     while (g_running) {
+        struct pollfd pfd;
+        pfd.fd      = ser_fd;
+        pfd.events  = POLLIN;
+        pfd.revents = 0;
+
+        int prc = poll(&pfd, 1, 100);
+        uint64_t now_ns = now_monotonic_ns();
+
+        if (now_ns >= last_hb_ns && (now_ns - last_hb_ns) >= HB_INTERVAL_NS) {
+            send_heartbeat(hb_fd);
+            last_hb_ns = now_ns;
+        }
+
+        if (prc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("poll serial");
+            break;
+        }
+        if (prc == 0 || !(pfd.revents & POLLIN)) {
+            continue;
+        }
+
         ssize_t n = read(ser_fd, rx_chunk, sizeof(rx_chunk));
         if (n < 0) {
             if (errno == EINTR) {
@@ -168,8 +192,9 @@ int main(int argc, char **argv) {
                 if (line_pos > 0) {
                     line[line_pos] = '\0';
                     can_frame_msg_t frame;
-                    if (parse_slcan_line(line, &frame) == 0) {
+                    if (slcan_parse_line(line, &frame, now_monotonic_ns()) == 0) {
                         guard_reply_t reply;
+                        memset(&reply, 0, sizeof(reply));
                         if (MsgSend(guard_fd, &frame, sizeof(frame),
                                     &reply, sizeof(reply)) == -1) {
                             perror("MsgSend(MSG_CAN_FRAME)");
@@ -179,6 +204,8 @@ int main(int argc, char **argv) {
                                 g_running = 0;
                                 break;
                             }
+                        } else if (reply.has_tx_frame) {
+                            transmit_slcan_reply(ser_fd, &reply);
                         }
                     }
                     line_pos = 0;
@@ -196,5 +223,8 @@ int main(int argc, char **argv) {
     (void)w;
     close(ser_fd);
     close(guard_fd);
+    if (hb_fd >= 0) {
+        close(hb_fd);
+    }
     return EXIT_SUCCESS;
 }

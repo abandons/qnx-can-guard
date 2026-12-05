@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-Vehicle ECU CAN Simulator & Attack Injector for QNX-CAN-Guard
+Vehicle ECU CAN Simulator, Actuator Receiver & Attack Injector for QNX-CAN-Guard v2.0
 Runs on Linux host with PCAN-USB FD (SocketCAN can0, 500 kbps).
 """
 
 import argparse
+import struct
 import sys
 import threading
 import time
@@ -13,11 +14,30 @@ import can
 CAN_ID_SPEED_GEAR = 0x100
 CAN_ID_RPM_BRAKE  = 0x101
 CAN_ID_DOOR_CMD   = 0x200
+CAN_ID_UWB_AUTH   = 0x210
+CAN_ID_DOOR_RSP   = 0x400
+CAN_ID_UWB_RSP    = 0x410
 
 GEAR_P = 0
 GEAR_R = 1
 GEAR_N = 2
 GEAR_D = 3
+
+DOOR_CMD_LOCK   = 0x00
+DOOR_CMD_UNLOCK = 0x01
+
+REASON_NAMES = {
+    0x00: "REASON_OK",
+    0x01: "REASON_ERR_FORMAT",
+    0x02: "REASON_DUP_SEQ",
+    0x03: "REASON_TELEMETRY_STALE",
+    0x04: "REASON_UNSAFE_VEHICLE_STATE",
+    0x05: "REASON_AUTH_MISSING_OR_EXPIRED",
+    0x06: "REASON_UWB_DIST_EXCEEDED",
+    0x07: "REASON_UWB_RSSI_MISMATCH",
+    0x08: "REASON_UWB_AUTH_FLAG_INVALID",
+    0x09: "REASON_RATE_LIMITED",
+}
 
 
 class VehicleSim:
@@ -25,22 +45,41 @@ class VehicleSim:
         self.bus = bus
         self.lock = threading.Lock()
         self.running = True
+        self.telemetry_enabled = True
         self.driving = True
         self.speed_kmh = 60.0
         self.gear = GEAR_D
         self.rpm = 2200
         self.brake = 0
 
+        # Per-CAN-ID independent sequence counters (0x00..0xFF)
+        self.door_seq = 0
+        self.uwb_seq = 0
+        self.last_door_frame = None
+
+        # Simulated door actuator state (only updated on QNX 0x400 ALLOW)
+        self.actuator_door_unlocked = False
+
     def send_frame(self, arb_id: int, data: bytes) -> None:
         msg = can.Message(arbitration_id=arb_id, data=data, is_extended_id=False)
         self.bus.send(msg)
+
+    def next_door_seq(self) -> int:
+        with self.lock:
+            self.door_seq = (self.door_seq + 1) & 0xFF
+            return self.door_seq
+
+    def next_uwb_seq(self) -> int:
+        with self.lock:
+            self.uwb_seq = (self.uwb_seq + 1) & 0xFF
+            return self.uwb_seq
 
     def tx_loop(self) -> None:
         tick = 0
         while self.running:
             with self.lock:
+                enabled = self.telemetry_enabled
                 if self.driving:
-                    # Gentle realistic speed & RPM fluctuation
                     speed = self.speed_kmh + (1.5 if (tick % 10) < 5 else -1.5)
                     speed = max(0.0, speed)
                     rpm = self.rpm + (40 if (tick % 6) < 3 else -40)
@@ -52,18 +91,43 @@ class VehicleSim:
                     gear = GEAR_P
                     brake = 1
 
-            spd_x10 = int(round(speed * 10))
-            d100 = bytes([(spd_x10 >> 8) & 0xFF, spd_x10 & 0xFF, gear, 0, 0, 0, 0, 0])
-            d101 = bytes([(rpm >> 8) & 0xFF, rpm & 0xFF, brake, 0, 0, 0, 0, 0])
-
-            try:
-                self.send_frame(CAN_ID_SPEED_GEAR, d100)
-                self.send_frame(CAN_ID_RPM_BRAKE, d101)
-            except can.CanError as exc:
-                print(f"\n[WARN] CAN TX error: {exc}")
+            if enabled:
+                spd_x10 = int(round(speed * 10))
+                d100 = struct.pack(">HB", spd_x10, gear)
+                d101 = struct.pack(">HB", rpm, brake)
+                try:
+                    self.send_frame(CAN_ID_SPEED_GEAR, d100)
+                    self.send_frame(CAN_ID_RPM_BRAKE, d101)
+                except can.CanError as exc:
+                    print(f"\n[WARN] CAN TX error: {exc}")
 
             tick += 1
-            time.sleep(0.1)  # 10 Hz per ID -> 20 msg/s normal baseline
+            time.sleep(0.1)  # 10 Hz per ID -> 20 msg/s baseline
+
+    def rx_loop(self) -> None:
+        while self.running:
+            try:
+                msg = self.bus.recv(timeout=0.2)
+            except can.CanError:
+                continue
+            if msg is None or msg.is_extended_id or len(msg.data) < 4:
+                continue
+
+            seq, subcmd, decision, reason = msg.data[0], msg.data[1], msg.data[2], msg.data[3]
+            dec_str = "ALLOW" if decision == 1 else "DENY"
+            rsn_str = REASON_NAMES.get(reason, f"0x{reason:02X}")
+
+            if msg.arbitration_id == CAN_ID_DOOR_RSP:
+                cmd_str = "UNLOCK" if subcmd == DOOR_CMD_UNLOCK else ("LOCK" if subcmd == DOOR_CMD_LOCK else f"0x{subcmd:02X}")
+                if decision == 1:
+                    if subcmd == DOOR_CMD_UNLOCK:
+                        self.actuator_door_unlocked = True
+                    elif subcmd == DOOR_CMD_LOCK:
+                        self.actuator_door_unlocked = False
+                act_state = "UNLOCKED" if self.actuator_door_unlocked else "LOCKED"
+                print(f"\n[QNX RSP 0x400] seq=0x{seq:02X} cmd={cmd_str} -> {dec_str} ({rsn_str}) | Actuator={act_state}")
+            elif msg.arbitration_id == CAN_ID_UWB_RSP:
+                print(f"\n[QNX RSP 0x410] seq=0x{seq:02X} UWB_AUTH -> {dec_str} ({rsn_str})")
 
     def set_driving(self) -> None:
         with self.lock:
@@ -79,49 +143,74 @@ class VehicleSim:
             self.driving = False
         print("[SIM] Parked: 0 km/h, Gear P, Brake ON")
 
-    def send_door_unlock(self) -> None:
-        self.send_frame(CAN_ID_DOOR_CMD, bytes([1, 0, 0, 0, 0, 0, 0, 0]))
-        print("[SIM] Sent 0x200 DOOR UNLOCK command")
+    def toggle_telemetry(self) -> None:
+        with self.lock:
+            self.telemetry_enabled = not self.telemetry_enabled
+            state = "ON (20 msg/s)" if self.telemetry_enabled else "OFF (Fail-Safe stale test)"
+        print(f"[SIM] Telemetry TX is now {state}")
 
-    def send_door_lock(self) -> None:
-        self.send_frame(CAN_ID_DOOR_CMD, bytes([0, 0, 0, 0, 0, 0, 0, 0]))
-        print("[SIM] Sent 0x200 DOOR LOCK command")
+    def send_uwb_auth(self, dist_cm: int, rssi_dbm: int, auth_flag: int) -> None:
+        seq = self.next_uwb_seq()
+        payload = struct.pack(">BHbBB", seq, dist_cm, rssi_dbm, auth_flag, 0x00)
+        self.send_frame(CAN_ID_UWB_AUTH, payload)
+        print(f"[SIM] Sent 0x210 UWB_AUTH seq=0x{seq:02X} dist={dist_cm}cm rssi={rssi_dbm}dBm flag={auth_flag}")
+
+    def send_door_cmd(self, cmd: int) -> None:
+        seq = self.next_door_seq()
+        payload = bytes([seq, cmd])
+        self.last_door_frame = payload
+        self.send_frame(CAN_ID_DOOR_CMD, payload)
+        label = "UNLOCK" if cmd == DOOR_CMD_UNLOCK else "LOCK"
+        print(f"[SIM] Sent 0x200 DOOR {label} seq=0x{seq:02X}")
+
+    def replay_last_door_cmd(self) -> None:
+        if not self.last_door_frame:
+            print("[SIM] No previous 0x200 command to replay. Send [4] or [5] first.")
+            return
+        self.send_frame(CAN_ID_DOOR_CMD, self.last_door_frame)
+        print(f"[ATTACK] Replayed 0x200 seq=0x{self.last_door_frame[0]:02X} (expect DENY REASON_DUP_SEQ)")
 
     def inject_speed_spoof(self) -> None:
-        # Sudden jump to 210.0 km/h
-        spd_x10 = 2100
-        d100 = bytes([(spd_x10 >> 8) & 0xFF, spd_x10 & 0xFF, GEAR_D, 0, 0, 0, 0, 0])
+        d100 = struct.pack(">HB", 2100, GEAR_D)
         self.send_frame(CAN_ID_SPEED_GEAR, d100)
         print("[ATTACK] Injected SPEED SPOOF: 210.0 km/h sudden jump!")
 
     def inject_unknown_id(self) -> None:
         self.send_frame(0x666, bytes([0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04]))
-        print("[ATTACK] Injected UNKNOWN ID: 0x666 (DE AD BE EF)")
+        print("[ATTACK] Injected UNKNOWN ID: 0x666 (expect silent drop, no 0x4xx)")
 
     def inject_flood(self) -> None:
-        print("[ATTACK] Injecting CAN Flood / DoS (80 frames burst)...")
-        payload = bytes([0xAA, 0x55, 0x00, 0xFF, 0x11, 0x22, 0x33, 0x44])
-        for _ in range(80):
-            self.send_frame(0x101, payload)
+        print("[ATTACK] Injecting Per-ID Flood (40x 0x101 + 15x 0x200)...")
+        d101 = struct.pack(">HB", 3000, 0)
+        for _ in range(40):
+            self.send_frame(CAN_ID_RPM_BRAKE, d101)
             time.sleep(0.002)
+        for _ in range(15):
+            seq = self.next_door_seq()
+            self.send_frame(CAN_ID_DOOR_CMD, bytes([seq, DOOR_CMD_LOCK]))
+            time.sleep(0.005)
         print("[ATTACK] Flood burst complete.")
 
 
 def print_menu() -> None:
-    print("\n================ PCAN Vehicle ECU Simulator ================")
+    print("\n================ PCAN Vehicle ECU Simulator v2.0 ================")
     print("  [1] Normal Driving (60 km/h, Gear D)")
     print("  [2] Park Vehicle   (0 km/h, Gear P)")
-    print("  [3] Send Door UNLOCK (0x200) -> Allowed in P, BLOCKED in D")
-    print("  [4] Send Door LOCK   (0x200)")
-    print("  [5] ATTACK: Speed Spoofing   (sudden jump to 210 km/h)")
-    print("  [6] ATTACK: Unknown CAN ID   (0x666)")
-    print("  [7] ATTACK: CAN Flood / DoS  (80 frames burst)")
+    print("  [3] Send Valid UWB Auth   (0x210: 120cm, -55dBm, flag=1 -> 3s token)")
+    print("  [4] Send Door UNLOCK      (0x200 -> needs Park + Fresh + UWB token)")
+    print("  [5] Send Door LOCK        (0x200 -> always ALLOW)")
+    print("  [6] ATTACK: Replay 0x200  (expect DENY REASON_DUP_SEQ)")
+    print("  [7] ATTACK: UWB Relay     (0x210: 120cm, -95dBm -> RSSI_MISMATCH)")
+    print("  [8] ATTACK: Speed Spoof   (210.0 km/h sudden jump)")
+    print("  [9] ATTACK: Unknown ID    (0x666 -> silent drop)")
+    print("  [0] ATTACK: Per-ID Flood  (0x101 >25/s + 0x200 >10/s)")
+    print("  [t] Toggle Telemetry TX   (test 1s TELEMETRY_STALE Fail-Safe)")
     print("  [q] Quit")
-    print("============================================================")
+    print("=================================================================")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="QNX-CAN-Guard ECU Simulator")
+    parser = argparse.ArgumentParser(description="QNX-CAN-Guard v2.0 ECU Simulator")
     parser.add_argument("-c", "--channel", default="can0", help="SocketCAN channel (default: can0)")
     args = parser.parse_args()
 
@@ -133,8 +222,10 @@ def main() -> int:
         return 1
 
     sim = VehicleSim(bus)
-    t = threading.Thread(target=sim.tx_loop, daemon=True)
-    t.start()
+    tx_t = threading.Thread(target=sim.tx_loop, daemon=True)
+    rx_t = threading.Thread(target=sim.rx_loop, daemon=True)
+    tx_t.start()
+    rx_t.start()
 
     print_menu()
     try:
@@ -145,15 +236,23 @@ def main() -> int:
             elif cmd == "2":
                 sim.set_parked()
             elif cmd == "3":
-                sim.send_door_unlock()
+                sim.send_uwb_auth(dist_cm=120, rssi_dbm=-55, auth_flag=1)
             elif cmd == "4":
-                sim.send_door_lock()
+                sim.send_door_cmd(DOOR_CMD_UNLOCK)
             elif cmd == "5":
-                sim.inject_speed_spoof()
+                sim.send_door_cmd(DOOR_CMD_LOCK)
             elif cmd == "6":
-                sim.inject_unknown_id()
+                sim.replay_last_door_cmd()
             elif cmd == "7":
+                sim.send_uwb_auth(dist_cm=120, rssi_dbm=-95, auth_flag=1)
+            elif cmd == "8":
+                sim.inject_speed_spoof()
+            elif cmd == "9":
+                sim.inject_unknown_id()
+            elif cmd == "0":
                 sim.inject_flood()
+            elif cmd == "t":
+                sim.toggle_telemetry()
             elif cmd == "q":
                 break
             else:
@@ -162,7 +261,8 @@ def main() -> int:
         pass
     finally:
         sim.running = False
-        t.join(timeout=1.0)
+        tx_t.join(timeout=1.0)
+        rx_t.join(timeout=1.0)
         bus.shutdown()
         print("\n[SIM] Stopped.")
     return 0

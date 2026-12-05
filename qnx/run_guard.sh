@@ -9,16 +9,17 @@ if [ ! -e "$SER_DEV" ]; then
     exit 1
 fi
 
-echo "[INFO] Starting can_guard_resmgr..."
+echo "[INFO] Starting can_guard_resmgr (v2.0)..."
 sudo "$DIR/can_guard_resmgr" &
 RESMGR_PID=$!
 sleep 0.5
 
-echo "[INFO] Starting ha_supervisor -> $DIR/can_rx_drv ($SER_DEV)..."
+echo "[INFO] Starting ha_supervisor (v2.0) -> $DIR/can_rx_drv ($SER_DEV)..."
 sudo "$DIR/ha_supervisor" "$DIR/can_rx_drv" "$SER_DEV" &
 SUP_PID=$!
 
 echo "[INFO] System up! (resmgr pid=$RESMGR_PID, supervisor pid=$SUP_PID)"
 echo "[INFO] In another terminal, run: $DIR/guard_cli"
-echo "[INFO] To test self-healing, run: sudo slay -9 can_rx_drv"
+echo "[INFO] Crash test : sudo slay -9 can_rx_drv"
+echo "[INFO] Hang test  : sudo slay -s STOP can_rx_drv"
 wait

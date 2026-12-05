@@ -2,9 +2,9 @@
 
 > [English](README.md) | [繁體中文](README.zh-TW.md)
 
-**Self-Healing Vehicle CAN Safety Monitor on QNX OS 8.0 (Raspberry Pi 4B + Real Physical CAN Bus)**
+**Self-Healing Vehicle CAN Safety Policy & Arbitration Prototype on QNX OS 8.0 (Raspberry Pi 4B + Real Physical CAN Bus)**
 
-Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a real-time microkernel matters for automotive safety: isolated user-space processes, native `MsgSend`/`MsgReply` IPC, a POSIX Resource Manager (`/dev/can_guard`), and **~1.1 ms automatic driver self-healing** over real 500 kbps physical CAN bus hardware.
+Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a real-time microkernel matters for automotive safety: isolated user-space processes, native synchronous `MsgSend`/`MsgReply` IPC, a POSIX Resource Manager (`/dev/can_guard`), bidirectional CAN policy arbitration (`0x2xx` → `0x4xx`), and **millisecond-level automatic driver self-healing** (Crash + 600 ms Hang detection) over real 500 kbps physical CAN bus hardware.
 
 ![Physical CAN Bus Hardware Setup](docs/assets/hardware-setup-pcan-canable-rpi4.jpg)
 
@@ -19,62 +19,71 @@ Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a re
 
 ---
 
-## System Architecture
+## System Architecture (v2.0 Bidirectional Arbitration + Hang Supervision)
 
 ```mermaid
 flowchart LR
-    subgraph Host["Linux Host (Simulated Vehicle ECU)"]
-        SIM["host/pc_ecu_sim.py\nNormal Driving & Attack Injector"]
+    subgraph Host["Linux Host (Simulated Vehicle ECU & Actuator)"]
+        SIM["host/pc_ecu_sim.py\nTelemetry, UWB Auth, Attacks & Door Actuator"]
         PCAN["PCAN-USB FD\n(SocketCAN can0)"]
-        SIM --> PCAN
+        SIM <--> PCAN
     end
 
-    PCAN -->|"Physical CAN_H / CAN_L / GND\n500 kbps + Dual 120Ω"| CANABLE
+    PCAN <-->|"Physical CAN_H / CAN_L / GND\n500 kbps + Dual 120Ω\nCMD 0x1xx/0x2xx <-> RSP 0x4xx"| CANABLE
 
     subgraph RPi4["Raspberry Pi 4B (QNX OS 8.0)"]
         CANABLE["MKS CANable V2.0 Pro S\n(SLCAN /dev/serusb1)"]
-        RX["can_rx_drv\nUser-Space SLCAN Driver"]
-        GUARD["can_guard_resmgr\nResource Manager\n/dev/can_guard"]
-        SUP["ha_supervisor\nElevated RT Priority\n~1 ms Self-Healing"]
+        RX["can_rx_drv\nUser-Space SLCAN RX/TX\n200ms Heartbeat"]
+        GUARD["can_guard_resmgr\nResource Manager\n/dev/can_guard\nPolicy Engine (v2.0)"]
+        SUP["ha_supervisor\nElevated RT Priority\nCrash + 600ms Hang Recovery"]
         CLI["guard_cli\nLive ANSI Dashboard"]
 
-        CANABLE -->|"USB CDC-ACM"| RX
-        RX -->|"QNX MsgSend IPC"| GUARD
-        SUP -.->|"waitpid / posix_spawn"| RX
-        SUP -->|"Recovery Telemetry IPC"| GUARD
+        CANABLE <-->|"USB CDC-ACM"| RX
+        RX <-->|"QNX MsgSend / MsgReply IPC"| GUARD
+        SUP -.->|"SIGCHLD + Heartbeat Pipe / posix_spawn"| RX
+        SUP -->|"3-Stage Latency IPC"| GUARD
         GUARD -->|"POSIX open/read /dev/can_guard"| CLI
     end
 ```
 
 ---
 
-## Key Features & Verified Real-Hardware Results
+## Key Features & Verification Status
 
-| Capability | Verification on Raspberry Pi 4B (QNX OS 8.0) |
+| Capability | Details & Verification |
 | :--- | :--- |
-| **Whitelist Enforcement (`UNKNOWN_ID`)** | Blocks unauthorized CAN IDs (e.g. `0x666`) immediately |
-| **Unsafe Door Unlock (`SAFE_LOCK`)** | Blocks `0x200` unlock while driving (`Gear != P` or `Speed >= 5 km/h`) |
-| **Speed Plausibility (`SPOOF_ALERT`)** | Rejects sudden jumps `> 25 km/h` (e.g. `58.5 -> 210.0 km/h`) without corrupting telemetry |
-| **CAN Flood / DoS (`FLOOD_ALERT`)** | Sliding 1-second window detects `> 50 msg/s` bursts; auto-clears banner after 5s quiet |
-| **Microkernel Self-Healing** | `sudo slay -9 can_rx_drv` recovered in **`1.08 ms`** (#1) and **`1.17 ms`** (#2) with **zero state loss** across `4,000+` frames |
+| **Bidirectional Policy Arbitration (`0x200`/`0x210` → `0x400`/`0x410`)** | Synchronous `ALLOW`/`DENY` responses with formal `reason_code` (`0x00–0x09`) and per-ID `seq` replay protection |
+| **Two-Stage Synthetic UWB Auth (`0x210` → `0x200`)** | Validates distance (`≤ 300 cm`), RSSI cross-check (`≤ 150 cm & ≥ -85 dBm`), and `auth_flag == 1`; issues **one-time 3.0 s TTL token** consumed on unlock |
+| **Telemetry Freshness Fail-Safe (`0x100`)** | Denies `0x200 UNLOCK` (`REASON_TELEMETRY_STALE`) if `0x100` is missing or older than `1,000 ms`; `LOCK` remains unconditionally allowed |
+| **Plausibility & Whitelist (`SPOOF_ALERT`, `UNKNOWN_ID`)** | Rejects `> 220 km/h`, invalid gear, or `> 25 km/h` jumps within 2 s; silently drops unknown IDs (no `0x4xx` reflection) |
+| **Per-CAN-ID Rate Limiting (`FLOOD_ALERT`)** | 1 s sliding window per ID (`> 25/s` telemetry, `> 10/s` cmd/unknown) with `≤ 2/s` DENY reply throttle; auto-clears banner after 5 s quiet |
+| **Microkernel Self-Healing (Crash + Hang)** | v1.0 real-hardware verified `slay -9` spawn recovery in **`1.08 ms`** / **`1.17 ms`** across `4,000+` frames with zero state loss; v2.0 adds **600 ms Hang detection** (`slay -s STOP`) and 3-stage latency (`Spawn` / `Ready` / `E2E RX`) |
+| **Host-Side Unit Tests (`make -C qnx test`)** | 6 test suites compiled with `-std=c99 -Wall -Wextra -Werror` covering every v2.0 rule, TTL, seq wrap-around, rate-limit throttle, and self-healing retention |
 
 ---
 
-## Quick Build & Run
+## Quick Build, Test & Run
 
-### 1. Cross-Compile on Linux Host (QNX SDP 8.0)
+### 1. Run Host-Side Unit Tests (macOS / Linux)
+
+```bash
+make -C qnx test
+```
+
+### 2. Cross-Compile on Linux Host (QNX SDP 8.0)
 
 ```bash
 bash -c 'source /share/develop/dev-tools/qnx800/qnxsdp-env.sh && make -C qnx'
 ```
 
-### 2. Deploy to Raspberry Pi 4B (QNX 8.0)
+### 3. Deploy to Raspberry Pi 4B (QNX 8.0)
 
 ```bash
-scp qnx/build/* qnx/run_guard.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
+scp qnx/build/can_guard_resmgr qnx/build/can_rx_drv qnx/build/ha_supervisor qnx/build/guard_cli \
+    qnx/run_guard.sh qnx/bench_self_heal.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
 ```
 
-### 3. Start on Raspberry Pi 4B
+### 4. Start on Raspberry Pi 4B
 
 ```sh
 ~/qnx-can-guard/start_all.sh
@@ -87,17 +96,24 @@ In a second Pi 4B terminal, open the live dashboard:
 ~/qnx-can-guard/bin/guard_cli
 ```
 
-### 4. Start ECU Simulator on Linux Host (PCAN-USB FD)
+### 5. Start ECU Simulator & Door Actuator on Linux Host (PCAN-USB FD)
 
 ```bash
 sudo ip link set can0 type can bitrate 500000 && sudo ip link set up can0
 python3 host/pc_ecu_sim.py
 ```
 
-### 5. Trigger Microkernel Self-Healing
+### 6. Trigger Self-Healing & Automated Benchmark (QNX Pi 4B)
 
 ```sh
+# Single Crash test
 sudo slay -9 can_rx_drv
+
+# Single Hang (freeze) test
+sudo slay -s STOP can_rx_drv
+
+# Automated 10x Crash + 3x Hang Min/Median/Max benchmark
+~/qnx-can-guard/bin/bench_self_heal.sh 10 3
 ```
 
 ---
