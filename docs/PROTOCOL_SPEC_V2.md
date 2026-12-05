@@ -1,7 +1,5 @@
 # QNX-CAN-Guard v2.0 — CAN Arbitration Protocol & Policy Specification
 
-> [English](PROTOCOL_SPEC_V2.md) | [繁體中文對照版](PROTOCOL_SPEC_V2.zh-TW.md)
->
 > **Status**: Implementation-Ready Specification (target branch: `feat/v2-policy-arbitration`)
 > **System Scope**: Isolated physical 500 kbps CAN bench acting as a **CAN Safety Policy Engine & Arbitration Prototype**. On a single physical CAN bus, QNX returns authoritative arbitration responses (`0x4xx`) and the host's simulated actuator honors `ALLOW`/`DENY`; physical inline frame blocking requires a dual-bus hardware topology.
 > **Design Lineage & Standards Reference**: This is a **custom lightweight prototype protocol** created specifically for this open-source project (containing no proprietary OEM DBCs). Its structure draws inspiration from established automotive standards and Tier-1 practices:

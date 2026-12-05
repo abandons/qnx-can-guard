@@ -1,7 +1,5 @@
 # Codelab: Build a Self-Healing CAN Safety Guard on Raspberry Pi 4B with QNX OS 8.0
 
-> [English](CODELAB_RPI4_QNX8.md) | [繁體中文對照版](CODELAB_RPI4_QNX8.zh-TW.md)
->
 > **Level**: Intermediate Embedded / Automotive Software
 > **Estimated Time**: 60–90 minutes
 > **What You Will Learn**:

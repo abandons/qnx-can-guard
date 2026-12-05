@@ -1,7 +1,5 @@
 # 3-Minute Demo Video Script — QNX-CAN-Guard v2.0
 
-> [English](DEMO_SCRIPT.md) | [繁體中文對照版](DEMO_SCRIPT.zh-TW.md)
->
 > **Target length**: `2:35 – 2:50` (strictly under the 3:00 Devpost limit)
 > **Recording layout**: Split-screen terminal (Top-left: `venus` Linux Host running `pc_ecu_sim.py` with live `0x400/0x410` actuator output; Bottom-left: Pi 4B QNX 8.0 fault-injection terminal; Right: Pi 4B QNX 8.0 running `guard_cli`) + opening shot of the physical CAN bus bench.
 
@@ -57,4 +55,4 @@
 ### Scene 6 — Wrap-Up, Unit Tests & Codelab (`2:32 – 2:48`)
 - **Visual**: Show GitHub repo, `make -C qnx test` all-pass output, and `docs/CODELAB_RPI4_QNX8.md`.
 - **Narration**:
-  > "All source code, host-side unit tests, automated self-healing benchmarks, and a complete bilingual Raspberry Pi 4B QNX 8.0 Codelab — including user-space `devc-serusb` bring-up with zero kernel rebuilds — are open-source on GitHub. Thanks for watching!"
+  > "All source code, host-side unit tests, automated self-healing benchmarks, and a complete step-by-step Raspberry Pi 4B QNX 8.0 Codelab — including user-space `devc-serusb` bring-up with zero kernel rebuilds — are open-source on GitHub. Thanks for watching!"

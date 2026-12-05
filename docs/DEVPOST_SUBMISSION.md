@@ -1,7 +1,5 @@
 # Devpost Submission Draft — QNX-CAN-Guard (v2.0)
 
-> [English](DEVPOST_SUBMISSION.md) | [繁體中文對照版](DEVPOST_SUBMISSION.zh-TW.md)
->
 > Ready-to-paste draft for the **QNX Global Hackathon 2026** Devpost submission form. After running `bench_self_heal.sh 10 3` on Pi 4B, replace the `[TODO]` benchmark placeholders and attach your YouTube link.
 
 ---
@@ -60,7 +58,7 @@ Running on an isolated physical 500 kbps CAN bench (**Linux Host with PCAN-USB F
 - **Verified Self-Healing Benchmarks**:
   - v1.0 `sudo slay -9 can_rx_drv`: `1.08 ms` and `1.17 ms` spawn recovery with zero state reset.
   - v2.0 `bench_self_heal.sh 10 3` (Pi 4B QNX 8.0): `[TODO: paste Min/Median/Max for Crash Spawn/Ready/E2E & Hang Detect/Spawn/Ready/E2E]`.
-- **Complete Bilingual Engineering Package**: Open-source C/Python codebase, 6 host-side unit test suites (`make -C qnx test`), formal v2.0 protocol spec, and bilingual RPi 4B QNX 8.0 Codelab (`docs/CODELAB_RPI4_QNX8.md`).
+- **Complete Engineering Package**: Open-source C/Python codebase, 6 host-side unit test suites (`make -C qnx test`), formal v2.0 protocol spec, and step-by-step RPi 4B QNX 8.0 Codelab (`docs/CODELAB_RPI4_QNX8.md`).
 
 ## What We Learned
 - How cleanly QNX's microkernel decouples user-space drivers, synchronous IPC, and POSIX device interfaces—making both crash and hang fault containment straightforward without kernel rebuilds.

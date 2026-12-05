@@ -2,8 +2,6 @@
 
 [![CI](https://github.com/abandons/qnx-can-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/abandons/qnx-can-guard/actions/workflows/ci.yml)
 
-> [English](README.md) | [繁體中文](README.zh-TW.md)
-
 **Self-Healing Vehicle CAN Safety Policy & Arbitration Prototype on QNX OS 8.0 (Raspberry Pi 4B + Real Physical CAN Bus)**
 
 Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a real-time microkernel matters for automotive safety: isolated user-space processes, native synchronous `MsgSend`/`MsgReply` IPC, a POSIX Resource Manager (`/dev/can_guard`), bidirectional CAN policy arbitration (`0x2xx` → `0x4xx`), and **millisecond-level automatic driver self-healing** (Crash + 600 ms Hang detection) over real 500 kbps physical CAN bus hardware.
@@ -12,12 +10,12 @@ Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a re
 
 ---
 
-## Documentation (Bilingual EN / 繁體中文)
+## Documentation
 
-- **Step-by-Step Codelab**: [English](docs/CODELAB_RPI4_QNX8.md) | [繁體中文](docs/CODELAB_RPI4_QNX8.zh-TW.md)
-- **3-Minute Demo Script & Subtitles**: [English](docs/DEMO_SCRIPT.md) | [繁體中文](docs/DEMO_SCRIPT.zh-TW.md) | [English SRT Subtitles](docs/demo_subtitles.en.srt)
-- **Devpost Submission Draft**: [English](docs/DEVPOST_SUBMISSION.md) | [繁體中文](docs/DEVPOST_SUBMISSION.zh-TW.md)
-- **v2.0 CAN Protocol & Policy Spec**: [English](docs/PROTOCOL_SPEC_V2.md) | [繁體中文](docs/PROTOCOL_SPEC_V2.zh-TW.md)
+- **Step-by-Step Codelab**: [docs/CODELAB_RPI4_QNX8.md](docs/CODELAB_RPI4_QNX8.md)
+- **3-Minute Demo Script & Subtitles**: [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) | [English SRT Subtitles](docs/demo_subtitles.en.srt)
+- **Devpost Submission Draft**: [docs/DEVPOST_SUBMISSION.md](docs/DEVPOST_SUBMISSION.md)
+- **v2.0 CAN Protocol & Policy Spec**: [docs/PROTOCOL_SPEC_V2.md](docs/PROTOCOL_SPEC_V2.md)
 
 ---
 

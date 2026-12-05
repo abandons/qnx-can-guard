@@ -75,5 +75,5 @@ restoring 20 msg/s CAN reception seamlessly across Crash and Hang faults.
 
 16
 00:02:21,000 --> 00:02:34,000
-All source code, host unit tests, automated benchmarks, Qt IVI, and a bilingual
+All source code, host unit tests, automated benchmarks, Qt IVI, and a step-by-step
 Raspberry Pi 4B QNX 8.0 Codelab are open-source on GitHub. Thanks for watching!
