@@ -179,6 +179,14 @@ class VehicleState:
                 self.set_banner("DANGER", f"QNX BLOCKED UNKNOWN CAN ID: 0x{arb_id:03X}", 4.0)
 
 
+def ui_font(size: int, bold: bool = False) -> QtGui.QFont:
+    f = QtGui.QFont()
+    f.setPointSize(size)
+    if bold:
+        f.setBold(True)
+    return f
+
+
 class ApproachRadarWidget(QtWidgets.QWidget):
     """Top-down vehicle + 15m/10m/3m UWB proximity radar view (Parked mode)."""
 
@@ -222,7 +230,7 @@ class ApproachRadarWidget(QtWidgets.QWidget):
             p.setBrush(QtGui.QColor(color.red(), color.green(), color.blue(), 18))
             p.drawEllipse(QtCore.QPointF(cx, cy), r, r)
             p.setPen(QtGui.QColor("#8AA4C2"))
-            p.setFont(QtGui.QFont("Sans", 8))
+            p.setFont(ui_font(9))
             p.drawText(int(cx + r * 0.62), int(cy - r * 0.68), label)
 
         # Welcome headlight glow (<10m)
@@ -243,7 +251,7 @@ class ApproachRadarWidget(QtWidgets.QWidget):
 
         # Windshield & rear glass
         p.setPen(qt_no_pen())
-        p.setBrush(QtGui.QColor("#38BDF8", 90))
+        p.setBrush(QtGui.QColor(56, 189, 248, 90))
         p.drawRoundedRect(QtCore.QRectF(cx - 12, cy - 18, 24, 12), 4, 4)
         p.drawRoundedRect(QtCore.QRectF(cx - 11, cy + 12, 22, 9), 3, 3)
 
@@ -271,23 +279,23 @@ class ApproachRadarWidget(QtWidgets.QWidget):
             p.drawEllipse(QtCore.QPointF(ox, oy), 6.5, 6.5)
 
             p.setPen(QtGui.QColor("#F8FAFC"))
-            p.setFont(QtGui.QFont("Sans", 9, QtGui.QFont.Weight.Bold if QT_LIB != "PyQt5" else QtGui.QFont.Bold))
+            p.setFont(ui_font(10, bold=True))
             p.drawText(int(ox - 28), int(oy - 14), f"OWNER {dist_m:.1f}m")
 
         # Right-side status cards
         rx = int(w * 0.74)
         p.setPen(QtGui.QColor("#94A3B8"))
-        p.setFont(QtGui.QFont("Sans", 9))
+        p.setFont(ui_font(10))
         p.drawText(rx, 46, "DIGITAL KEY STATUS")
 
         door_txt = "UNLOCKED" if unlocked else "LOCKED"
         door_col = QtGui.QColor("#22C55E") if unlocked else QtGui.QColor("#F87171")
         p.setPen(door_col)
-        p.setFont(QtGui.QFont("Sans", 18, QtGui.QFont.Weight.Bold if QT_LIB != "PyQt5" else QtGui.QFont.Bold))
+        p.setFont(ui_font(18, bold=True))
         p.drawText(rx, 76, f"DOOR: {door_txt}")
 
         p.setPen(QtGui.QColor("#E2E8F0"))
-        p.setFont(QtGui.QFont("Sans", 11))
+        p.setFont(ui_font(12))
         zone_str = ZONE_NAMES.get(zone, "APPROACH") if has_uwb else "NO KEY"
         p.drawText(rx, 114, f"Range : {dist_m:.2f} m" if has_uwb else "Range : --")
         p.drawText(rx, 140, f"RSSI  : {rssi} dBm" if has_uwb else "RSSI  : --")
@@ -300,6 +308,7 @@ class ApproachRadarWidget(QtWidgets.QWidget):
         tok_col = QtGui.QColor("#22C55E") if token_rem > 0 else QtGui.QColor("#64748B")
         p.setPen(tok_col)
         p.drawText(rx, 226, f"UWB Token : {token_rem:.1f}s" if token_rem > 0 else "UWB Token : NONE")
+        p.end()
 
 
 class DrivingClusterWidget(QtWidgets.QWidget):
@@ -323,11 +332,11 @@ class DrivingClusterWidget(QtWidgets.QWidget):
 
         # Center value
         p.setPen(QtGui.QColor("#F8FAFC"))
-        p.setFont(QtGui.QFont("Sans", 28, QtGui.QFont.Weight.Bold if QT_LIB != "PyQt5" else QtGui.QFont.Bold))
+        p.setFont(ui_font(28, bold=True))
         p.drawText(QtCore.QRectF(cx - r, cy - 26, r * 2, 44), qt_align_center(), f"{int(round(val))}")
 
         p.setPen(QtGui.QColor("#94A3B8"))
-        p.setFont(QtGui.QFont("Sans", 10))
+        p.setFont(ui_font(11))
         p.drawText(QtCore.QRectF(cx - r, cy + 20, r * 2, 22), qt_align_center(), unit)
         p.drawText(QtCore.QRectF(cx - r, cy + r - 18, r * 2, 22), qt_align_center(), title)
 
@@ -352,21 +361,22 @@ class DrivingClusterWidget(QtWidgets.QWidget):
         # Center Gear & Safety Status Column
         cx = w * 0.50
         p.setPen(QtGui.QColor("#94A3B8"))
-        p.setFont(QtGui.QFont("Sans", 9))
+        p.setFont(ui_font(10))
         p.drawText(QtCore.QRectF(cx - 50, cy - 78, 100, 20), qt_align_center(), "GEAR")
 
         p.setPen(QtGui.QColor("#00E5FF"))
-        p.setFont(QtGui.QFont("Sans", 34, QtGui.QFont.Weight.Bold if QT_LIB != "PyQt5" else QtGui.QFont.Bold))
+        p.setFont(ui_font(34, bold=True))
         p.drawText(QtCore.QRectF(cx - 50, cy - 55, 100, 56), qt_align_center(), GEAR_NAMES.get(gear, "?"))
 
         door_txt = "DOOR: UNLOCKED" if unlocked else "DOOR: SAFE-LOCK"
         p.setPen(QtGui.QColor("#FACC15") if unlocked else QtGui.QColor("#22C55E"))
-        p.setFont(QtGui.QFont("Sans", 10, QtGui.QFont.Weight.Bold if QT_LIB != "PyQt5" else QtGui.QFont.Bold))
+        p.setFont(ui_font(11, bold=True))
         p.drawText(QtCore.QRectF(cx - 75, cy + 20, 150, 24), qt_align_center(), door_txt)
 
         brk_txt = "BRAKE: ON" if brake else "BRAKE: OFF"
         p.setPen(QtGui.QColor("#F87171") if brake else QtGui.QColor("#64748B"))
         p.drawText(QtCore.QRectF(cx - 75, cy + 48, 150, 24), qt_align_center(), brk_txt)
+        p.end()
 
 
 class IviWindow(QtWidgets.QMainWindow):
