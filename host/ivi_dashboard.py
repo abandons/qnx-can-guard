@@ -130,10 +130,11 @@ class VehicleState:
             self.last_rx_ts = now
             if arb_id == CAN_ID_SPEED_GEAR and len(data) >= 3:
                 spd_x10, gear = struct.unpack(">HB", data[:3])
-                # Ignore spoofed jumps on IVI display just like QNX does
+                # Ignore upward spoofed jumps (>25 km/h) on IVI display just like QNX does
                 if spd_x10 <= 2200 and gear <= 3:
                     new_spd = spd_x10 / 10.0
-                    if abs(new_spd - self.speed_kmh) <= 25.0 or self.speed_kmh == 0.0:
+                    is_park_reset = (gear == 0 and new_spd == 0.0)
+                    if is_park_reset or (new_spd - self.speed_kmh) <= 25.0:
                         self.speed_kmh = new_spd
                         self.gear = gear
                     else:
@@ -501,17 +502,34 @@ def mock_demo_thread(state: VehicleState, stop_ev: threading.Event):
         state.process_can(CAN_ID_DOOR_RSP, bytes([1, 1, 1, 0x00]))
         if stop_ev.wait(2.2): break
 
-        # 3. Lock + Start Engine & Driving
+        # 3. Lock + Start Engine & Smooth Acceleration 0 -> 64 -> 60 km/h
         state.process_can(CAN_ID_DOOR_RSP, bytes([2, 0, 1, 0x00]))
-        for spd, rpm in [(180, 1400), (380, 1850), (600, 2200)]:
-            state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", spd, 3))
+        for step in range(1, 17):
+            spd_kmh = min(64.0, step * 4.2)
+            rpm = int(900 + spd_kmh * 26)
+            state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", int(spd_kmh * 10), 3))
             state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", rpm, 0))
-            if stop_ev.wait(0.8): return
+            if stop_ev.wait(0.15): return
 
-        # 4. Driving attack blocked
-        if stop_ev.wait(1.5): break
-        state.process_can(CAN_ID_DOOR_RSP, bytes([3, 1, 0, 0x04]))
-        if stop_ev.wait(3.5): break
+        # Gentle highway cruise fluctuation + Driving attacks blocked
+        for tick in range(18):
+            spd_kmh = 60.0 + math.sin(tick * 0.5) * 3.5
+            rpm = int(2200 + math.sin(tick * 0.5) * 180)
+            state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", int(spd_kmh * 10), 3))
+            state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", rpm, 0))
+            if tick == 4:
+                state.process_can(CAN_ID_DOOR_RSP, bytes([3, 1, 0, 0x04]))
+            elif tick == 11:
+                state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", 2100, 3))
+            if stop_ev.wait(0.35): return
+
+        # Smooth deceleration back to Park
+        for spd_kmh in [45.0, 28.0, 12.0, 0.0]:
+            gear = 0 if spd_kmh == 0.0 else 3
+            rpm = 800 if spd_kmh == 0.0 else int(900 + spd_kmh * 22)
+            state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", int(spd_kmh * 10), gear))
+            state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", rpm, 1))
+            if stop_ev.wait(0.35): return
 
 
 def main() -> int:
