@@ -96,11 +96,12 @@ scp qnx/build/can_guard_resmgr qnx/build/can_rx_drv qnx/build/ha_supervisor qnx/
 ~/qnx-can-guard/bin/guard_cli
 ```
 
-### 5. 在 Linux 主機啟動車端 ECU 與執行器模擬器（PCAN-USB FD）
+### 5. 在 Linux 主機啟動車端 ECU 模擬器與 Qt IVI 車機畫面（PCAN-USB FD）
 
 ```bash
 sudo ip link set can0 type can bitrate 500000 && sudo ip link set up can0
-python3 host/pc_ecu_sim.py
+python3 host/pc_ecu_sim.py              # 按 [d] 執行固定 ~55 秒自動 Demo
+python3 host/ivi_dashboard.py           # 選配 Qt IVI（停車靠近雷達 -> 開車自動切儀表板）
 ```
 
 ### 6. 觸發自癒測試與自動化基準壓測（QNX Pi 4B）

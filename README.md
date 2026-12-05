@@ -96,11 +96,12 @@ In a second Pi 4B terminal, open the live dashboard:
 ~/qnx-can-guard/bin/guard_cli
 ```
 
-### 5. Start ECU Simulator & Door Actuator on Linux Host (PCAN-USB FD)
+### 5. Start ECU Simulator & Optional Qt IVI Cockpit on Linux Host (PCAN-USB FD)
 
 ```bash
 sudo ip link set can0 type can bitrate 500000 && sudo ip link set up can0
-python3 host/pc_ecu_sim.py
+python3 host/pc_ecu_sim.py              # Press [d] for fixed ~55s Auto Demo
+python3 host/ivi_dashboard.py           # Optional Qt IVI (Approach Radar -> Driving Cluster)
 ```
 
 ### 6. Trigger Self-Healing & Automated Benchmark (QNX Pi 4B)
