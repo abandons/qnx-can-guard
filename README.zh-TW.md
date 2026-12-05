@@ -14,6 +14,8 @@
 
 - **完整實戰教學（Codelab）**：[English](docs/CODELAB_RPI4_QNX8.md) | [繁體中文](docs/CODELAB_RPI4_QNX8.zh-TW.md)
 - **3 分鐘 Demo 影片腳本與講稿**：[English](docs/DEMO_SCRIPT.md) | [繁體中文](docs/DEMO_SCRIPT.zh-TW.md)
+- **Devpost 投稿文案草稿**：[English](docs/DEVPOST_SUBMISSION.md) | [繁體中文](docs/DEVPOST_SUBMISSION.zh-TW.md)
+- **v2.0 CAN 協定與安全政策規格書**：[English](docs/PROTOCOL_SPEC_V2.md) | [繁體中文](docs/PROTOCOL_SPEC_V2.zh-TW.md)
 
 ---
 

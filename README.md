@@ -14,6 +14,8 @@ Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a re
 
 - **Step-by-Step Codelab**: [English](docs/CODELAB_RPI4_QNX8.md) | [繁體中文](docs/CODELAB_RPI4_QNX8.zh-TW.md)
 - **3-Minute Demo Script**: [English](docs/DEMO_SCRIPT.md) | [繁體中文](docs/DEMO_SCRIPT.zh-TW.md)
+- **Devpost Submission Draft**: [English](docs/DEVPOST_SUBMISSION.md) | [繁體中文](docs/DEVPOST_SUBMISSION.zh-TW.md)
+- **v2.0 CAN Protocol & Policy Spec**: [English](docs/PROTOCOL_SPEC_V2.md) | [繁體中文](docs/PROTOCOL_SPEC_V2.zh-TW.md)
 
 ---
 
