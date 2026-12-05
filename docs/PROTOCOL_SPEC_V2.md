@@ -12,13 +12,14 @@
 
 ## 1. Framing, Endianness & Sequence Rules
 
-- **Bitrate**: Standard 11-bit CAN 2.0A at `500 kbps` (dual `120 Ω` termination).
+- **Bitrate & Frame Mode**: Standard 11-bit **Classic CAN 2.0A** at `500 kbps` (dual `120 Ω` termination). Even when a PCAN-USB FD adapter is used on the host, the bench operates strictly in Classic CAN 2.0A mode (no CAN FD BRS or >8-byte payloads).
 - **Byte Order**: All multi-byte fields use **Big-Endian (network byte order)**.
-- **Transaction Sequence (`seq`)**:
-  - `seq` (`uint8_t`, `0x00–0xFF`) is scoped **per CAN ID** (`0x200` and `0x210` each maintain their own `last_seq`).
-  - If an incoming frame has `seq == last_seq`, it is rejected as a duplicate (`0x02 REASON_DUP_SEQ`).
-  - Natural wrap-around (`0xFF -> 0x00`) is permitted; any `seq != last_seq` is accepted as a new transaction.
-- **Self-Transmission Filtering**: QNX ignores frames with IDs `0x400`, `0x410` (and optional `0x600`) to prevent self-triggering `UNKNOWN_ID`.
+- **Transaction Sequence (`seq`) — Duplicate / Out-of-Order Detection (Non-Cryptographic)**:
+  - `seq` (`uint8_t`, `0x00–0xFF`) is scoped **per CAN ID** (`0x200` and `0x210` each maintain an independent `has_seq` / `last_seq`).
+  - **Initialization**: The first syntactically valid frame received after `can_guard_resmgr` startup initializes `last_seq`.
+  - **Forward Window & Wrap-Around**: Subsequent frames compute `uint8_t delta = (uint8_t)(seq - last_seq)`. Only `1 <= delta <= 127` is accepted as a new advancing transaction (naturally supporting `0xFF -> 0x00` where `delta == 1`). Duplicates (`delta == 0`) and stale/out-of-order sequences (`delta >= 128`) are rejected with `0x02 REASON_DUP_SEQ` without advancing `last_seq`.
+  - **Security Boundary**: Plaintext `seq`, synthetic UWB distance, and RSSI fields provide **policy & duplicate/out-of-order detection only** — they do not provide cryptographic authentication or anti-spoofing (production systems require hardware MACs such as AUTOSAR SecOC AES-CMAC and IEEE 802.15.4z STS).
+- **Self-Transmission Filtering**: QNX ignores frames with IDs `0x400`, `0x410`, and `0x600` before rate limiting or whitelist checks.
 - **Unknown CAN IDs**: Any ID outside the whitelist is logged as `UNKNOWN_ID` and silently dropped (**no `0x4xx` response** to avoid reflection amplification).
 
 ---
@@ -78,25 +79,36 @@ Evaluated in order upon receiving `0x210`:
 
 ---
 
-## 6. Per-CAN-ID Bus Rate Anomaly Rules
+## 6. Evaluation Priority Order, Malformed Frame Handling & Rate Limits
 
-Tracked with a 1-second sliding window per CAN ID (describes bus traffic anomalies rather than claiming physical attacker attribution):
-- **`0x100` / `0x101`** (normal 10 Hz): `> 25 msg/s` → drop excess frames & aggregate event.
-- **`0x200` / `0x210`** (event commands): `> 10 msg/s` → reply `DENY (0x09)` (responses rate-limited to `≤ 2 msg/s` to avoid bus amplification).
-- **Unknown IDs (combined)**: `> 10 msg/s` → aggregate log entry.
-- **Recovery**: Status banner auto-clears to `NORMAL` after **5 continuous quiet seconds** below all thresholds while preserving accumulated counters and audit logs.
+### 6.1 Deterministic Evaluation Priority (Highest → Lowest)
+Every incoming CAN frame is evaluated in strict order so conflicting conditions always yield a deterministic result:
+1. **SLCAN Parsing (`can_rx_drv`)**: Unparseable lines, non-`t` frames, invalid hex digits, or `DLC > 8` are **silently discarded** in user space before IPC.
+2. **Self-TX Filtering**: `0x400`, `0x410`, `0x600` are **silently ignored** (not counted toward rate or totals).
+3. **Unknown CAN ID**: Non-whitelisted IDs are counted in the `UNKNOWN` 1-second sliding window, logged, and **silently dropped** (never replies `0x4xx`).
+4. **Per-CAN-ID 1-Second Sliding Window Rate Limit** (evaluated before format/seq so floods cannot burn policy state):
+   - **`0x100` / `0x101`** (normal 10 Hz): `> 25 msg/s` → drop excess frames & aggregate `FLOOD_ALERT`.
+   - **`0x200` / `0x210`** (event commands): `> 10 msg/s` → reply `DENY (0x09 REASON_RATE_LIMITED)` (replies throttled to `≤ 2 msg/s` per ID; excess drops silently to avoid bus amplification).
+   - **Window Semantics**: Exact 1-second (`1,000,000,000 ns`) sliding ring buffer per ID (`CLOCK_MONOTONIC`). Status banner auto-clears to `NORMAL` after **5 continuous quiet seconds** while preserving all counters and audit logs.
+5. **Format & Field Validation** (does **not** update `last_seq`):
+   - `0x100` with `DLC < 3` → rejected as `SPOOF_ALERT` (no `0x4xx`).
+   - `0x101` with `DLC < 3` or `RPM > 8000` → silently ignored.
+   - `0x200` with `DLC < 2` or sub-command `not in {0x00, 0x01}` → `0x400 DENY (0x01 REASON_ERR_FORMAT)`.
+   - `0x210` with `DLC < 6` → `0x410 DENY (0x01 REASON_ERR_FORMAT)`. Trailing bytes beyond minimum DLC (up to `DLC=8`) are ignored; `B5` carries an optional UI zone hint (`0x00=DRIVER`, `0x01=TRUNK`, `0x02=APPROACH`) with `0x00` as default.
+6. **Per-ID Sequence Forward Window (`1..127`)**: `delta == 0` or `delta >= 128` → `DENY (0x02 REASON_DUP_SEQ)`.
+7. **Safety Policy Checks**: Telemetry freshness (`1,000 ms`) → Vehicle state (`Park & < 5.0 km/h`) → One-time UWB token (`3,000 ms` TTL).
 
 ---
 
 ## 7. Self-Healing Measurement & Hang Detection Spec
 
-All timings use `CLOCK_MONOTONIC` under a documented `500 kbps / 20 msg/s` baseline:
-1. **`Spawn Call Latency`**: Fault detected → `posix_spawn()` returns.
-2. **`Driver Ready Latency`**: Fault detected → new `can_rx_drv` opens `/dev/serusb1` and registers ready with `/dev/can_guard`.
-3. **`End-to-End RX Recovery`**: Fault detected → new `can_rx_drv` delivers the next valid CAN frame to `can_guard_resmgr` (also logs any frames missed on the bus during restart).
+All timings use `CLOCK_MONOTONIC` under a documented `500 kbps Classic CAN / 20 msg/s` baseline (automated via `qnx/bench_self_heal.sh`):
+1. **`Spawn Call Latency`**: Start = `waitpid()` / hang timeout detects fault in `ha_supervisor`; End = `posix_spawn()` returns new driver PID.
+2. **`Driver Ready Latency`**: Start = fault detected; End = new `can_rx_drv` finishes `/dev/serusb1` SLCAN init and sends `MSG_DRV_READY` to `/dev/can_guard`.
+3. **`End-to-End RX Recovery`**: Start = fault detected; End = new `can_rx_drv` delivers the next valid CAN frame to `can_guard_resmgr`.
 
-- **State Preservation Claim**: During driver restarts, `can_guard_resmgr` retains all accumulated frame counts, alert totals, audit history, and safety policy state without reset.
+- **State Preservation vs. Bus Drops**: During driver restarts, `can_guard_resmgr` never crashes and retains all accumulated frame counts, alert totals, audit history, and safety policy state without reset (**zero state loss**). Frames transmitted on the physical bus while `can_rx_drv` is re-opening `/dev/serusb1` may be missed on the wire; v1.0 `1.08 ms` / `1.17 ms` measurements represent `Spawn Call Latency` (2 samples), reported separately from v2.0 3-stage `Min / Median / Max` benchmarks.
 - **Hang Detection (executed on Raspberry Pi 4B QNX 8.0)**:
-  - `can_rx_drv` reports a progress heartbeat every `200 ms` to `ha_supervisor`; timeout at `600 ms` triggers forced termination and respawn.
-  - Crash test (QNX): `sudo slay -9 can_rx_drv` (10–20 runs → report `Min / Median / Max` + failure count).
-  - Hang test (QNX): `sudo slay -s STOP can_rx_drv` (report detection time + respawn recovery time).
+  - `can_rx_drv` sends a heartbeat every `200 ms` to `ha_supervisor`; timeout at `600 ms` triggers `SIGKILL` and respawn.
+  - Crash benchmark (QNX): `sudo slay -9 can_rx_drv` (10 runs → `Min / Median / Max` + failures).
+  - Hang benchmark (QNX): `sudo slay -s STOP can_rx_drv` (3+ runs → `Detect`, `Spawn`, `Ready`, `E2E RX`).

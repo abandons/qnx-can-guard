@@ -190,6 +190,11 @@ static void test_uwb_and_door_arbitration_lifecycle(void) {
     guard_policy_process_frame(&st, &unlock_00, SEC(10) + MS(300), &rep);
     assert(rep.tx_data[2] == DECISION_DENY && rep.tx_data[3] == REASON_DUP_SEQ);
 
+    /* Stale/out-of-order old seq=0xFE (behind 0x00 by 2, delta=254 > 127) -> DUP_SEQ */
+    can_frame_msg_t unlock_stale = make_door(0xFE, DOOR_CMD_LOCK, 2);
+    guard_policy_process_frame(&st, &unlock_stale, SEC(10) + MS(320), &rep);
+    assert(rep.tx_data[2] == DECISION_DENY && rep.tx_data[3] == REASON_DUP_SEQ);
+
     /* Issue token at t=11.0s, refresh telemetry at t=14.1s, try unlock at t=14.2s (>3s TTL) */
     can_frame_msg_t uwb_ok2 = make_uwb(0x05, 80, -50, 1, 6);
     guard_policy_process_frame(&st, &uwb_ok2, SEC(11), &rep);

@@ -54,17 +54,19 @@ flowchart LR
 
 ---
 
+> **Engineering Scope & Prototype Boundary**: QNX-CAN-Guard operates on a single isolated **500 kbps Classic CAN 2.0A** test bus (even when using a PCAN-USB FD adapter, it runs strictly in Classic CAN mode). Plaintext `seq`, synthetic UWB distance, and RSSI fields demonstrate **policy arbitration and duplicate/out-of-order detection** — they do not provide cryptographic authentication or physical inline frame blocking on a single bus (production systems pair this with dual-bus hardware gateways, AUTOSAR SecOC AES-CMAC, and IEEE 802.15.4z STS).
+
 ## Key Features & Verification Status
 
-| Capability | Details & Verification |
+| Capability | Details & Verification Status |
 | :--- | :--- |
-| **Bidirectional Policy Arbitration (`0x200`/`0x210` → `0x400`/`0x410`)** | Synchronous `ALLOW`/`DENY` responses with formal `reason_code` (`0x00–0x09`) and per-ID `seq` replay protection |
-| **Two-Stage Synthetic UWB Auth (`0x210` → `0x200`)** | Validates distance (`≤ 300 cm`), RSSI cross-check (`≤ 150 cm & ≥ -85 dBm`), and `auth_flag == 1`; issues **one-time 3.0 s TTL token** consumed on unlock |
-| **Telemetry Freshness Fail-Safe (`0x100`)** | Denies `0x200 UNLOCK` (`REASON_TELEMETRY_STALE`) if `0x100` is missing or older than `1,000 ms`; `LOCK` remains unconditionally allowed |
-| **Plausibility & Whitelist (`SPOOF_ALERT`, `UNKNOWN_ID`)** | Rejects `> 220 km/h`, invalid gear, or `> 25 km/h` jumps within 2 s; silently drops unknown IDs (no `0x4xx` reflection) |
-| **Per-CAN-ID Rate Limiting (`FLOOD_ALERT`)** | 1 s sliding window per ID (`> 25/s` telemetry, `> 10/s` cmd/unknown) with `≤ 2/s` DENY reply throttle; auto-clears banner after 5 s quiet |
-| **Microkernel Self-Healing (Crash + Hang)** | v1.0 real-hardware verified `slay -9` spawn recovery in **`1.08 ms`** / **`1.17 ms`** across `4,000+` frames with zero state loss; v2.0 adds **600 ms Hang detection** (`slay -s STOP`) and 3-stage latency (`Spawn` / `Ready` / `E2E RX`) |
-| **Host-Side Unit Tests (`make -C qnx test`)** | 6 test suites compiled with `-std=c99 -Wall -Wextra -Werror` covering every v2.0 rule, TTL, seq wrap-around, rate-limit throttle, and self-healing retention |
+| **Bidirectional Policy Arbitration (`0x200`/`0x210` → `0x400`/`0x410`)** | Synchronous `ALLOW`/`DENY` with `reason_code` (`0x00–0x09`) and 8-bit forward-window (`1..127`) duplicate/out-of-order `seq` detection *(v2.0 host unit-tested; Pi 4B run pending)* |
+| **Two-Stage Synthetic UWB Policy (`0x210` → `0x200`)** | Validates synthetic distance (`≤ 300 cm`), near-range RSSI (`≤ 150 cm & ≥ -85 dBm`), and `auth_flag == 1`; mints a **one-time 3.0 s TTL token** consumed on unlock *(v2.0 host unit-tested)* |
+| **Telemetry Freshness Fail-Safe (`0x100`)** | Denies `0x200 UNLOCK` (`REASON_TELEMETRY_STALE`) if `0x100` is missing or `> 1,000 ms` old; `LOCK` remains unconditionally allowed *(v2.0 host unit-tested)* |
+| **Plausibility & Whitelist (`SPOOF_ALERT`, `UNKNOWN_ID`)** | Rejects `> 220 km/h`, invalid gear, or `> 25 km/h` jumps within 2 s; silently drops unknown IDs *(v1.0 Pi 4B verified; v2.0 host unit-tested)* |
+| **Per-CAN-ID Rate Limiting (`FLOOD_ALERT`)** | 1 s sliding window per ID (`> 25/s` telemetry, `> 10/s` cmd/unknown) with `≤ 2/s` DENY reply throttle; auto-clears banner after 5 s quiet *(v2.0 host unit-tested)* |
+| **Microkernel Self-Healing (Crash + Hang)** | **v1.0 Pi 4B verified**: `slay -9` `posix_spawn` call latency **`1.08 ms` / `1.17 ms`** (2 samples) with **zero state reset** in `/dev/can_guard`. **v2.0**: adds 600 ms Hang detection (`slay -s STOP`) and 3-stage latency (`Spawn` / `Ready` / `E2E RX`, Pi 4B `bench_self_heal.sh` run pending) |
+| **Host-Side Unit Tests & CI (`make -C qnx test`)** | 6 test suites compiled with `-std=c99 -Wall -Wextra -Werror` + GitHub Actions CI covering every v2.0 rule, 8-bit seq forward window, TTL, rate-limit throttle, and state retention |
 
 ---
 
@@ -102,12 +104,12 @@ In a second Pi 4B terminal, open the live dashboard:
 ~/qnx-can-guard/bin/guard_cli
 ```
 
-### 5. Start ECU Simulator & Optional Qt IVI Cockpit on Linux Host (PCAN-USB FD)
+### 5. Start ECU Simulator & Optional Qt IVI Cockpit on Linux Host (Classic CAN 2.0A, 500 kbps)
 
 ```bash
 sudo ip link set can0 type can bitrate 500000 && sudo ip link set up can0
-python3 host/pc_ecu_sim.py              # Press [d] for fixed ~55s Auto Demo
-python3 host/ivi_dashboard.py           # Optional Qt IVI (Approach Radar -> Driving Cluster)
+python3 host/pc_ecu_sim.py              # Press [d] for fixed ~42s Auto Demo
+python3 host/ivi_dashboard.py           # Optional Qt IVI (Standby -> UWB Radar -> Driving Cluster)
 ```
 
 ### 6. Trigger Self-Healing & Automated Benchmark (QNX Pi 4B)

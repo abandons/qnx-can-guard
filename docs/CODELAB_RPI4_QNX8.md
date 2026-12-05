@@ -15,7 +15,7 @@
 - **Target Board**: Raspberry Pi 4 Model B + microSD card (≥ 32 GB) + 5V/3A power supply
 - **Target CAN Adapter**: MKS CANable V2.0 Pro S (SLCAN / USB CDC-ACM firmware, `VID:PID = 0x16d0:0x117e`)
 - **Host Machine**: x86_64 Linux (tested on Linux Mint 22.3 / Ubuntu 24.04) with `QNX SDP 8.0`
-- **Host CAN Adapter**: PCAN-USB FD (or any Linux SocketCAN adapter)
+- **Host CAN Adapter**: PCAN-USB FD operating in **Classic CAN 2.0A (500 kbps)** mode (or any Linux SocketCAN adapter)
 - **Physical Bus**: Twisted pair (`CAN_H`, `CAN_L`) + `GND` + **120 Ω termination enabled at both ends**
 
 ![Physical CAN Bus Hardware Bench](assets/hardware-setup-pcan-canable-rpi4.jpg)
@@ -190,10 +190,10 @@ sudo slay -s STOP can_rx_drv
 
 | Test Case | Measured Result |
 | :--- | :--- |
-| Normal CAN Throughput | Steady `20 msg/s` at 500 kbps (`4,000+` frames, zero drops) |
-| Unsafe Unlock / Speed Spoof / Unknown ID / Flood | `4 / 4` detected and blocked in real time |
-| `slay -9 can_rx_drv` Recovery #1 | **`1.08 ms`** (new PID spawned, zero state loss) |
-| `slay -9 can_rx_drv` Recovery #2 | **`1.17 ms`** (deterministic millisecond recovery) |
+| Normal CAN Throughput (v1.0) | Steady `20 msg/s` at 500 kbps Classic CAN (`4,000+` frames processed) |
+| Unsafe Unlock / Speed Spoof / Unknown ID / Flood (v1.0) | `4 / 4` detected and blocked in real time |
+| `slay -9 can_rx_drv` `posix_spawn` Call Latency #1 (v1.0) | **`1.08 ms`** (new PID spawned, zero state reset in `/dev/can_guard`) |
+| `slay -9 can_rx_drv` `posix_spawn` Call Latency #2 (v1.0) | **`1.17 ms`** (deterministic millisecond respawn, state retained) |
 
 ---
 

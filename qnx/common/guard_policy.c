@@ -227,6 +227,15 @@ static const char *uwb_zone_to_str(uint8_t zone) {
     }
 }
 
+static int is_seq_valid_forward(int has_last, uint8_t last_seq, uint8_t seq) {
+    if (!has_last) {
+        return 1;
+    }
+    /* 8-bit unsigned forward window (1..127); rejects duplicate (0) and stale (128..255) */
+    uint8_t delta = (uint8_t)(seq - last_seq);
+    return (delta >= 1u && delta <= 127u);
+}
+
 static void handle_uwb_auth(guard_state_t *st, const can_frame_msg_t *f,
                             uint64_t now_ns, guard_reply_t *reply) {
     char logbuf[112];
@@ -245,14 +254,14 @@ static void handle_uwb_auth(guard_state_t *st, const can_frame_msg_t *f,
         return;
     }
 
-    if (st->has_uwb_seq && seq == st->last_uwb_seq) {
+    if (!is_seq_valid_forward(st->has_uwb_seq, st->last_uwb_seq, seq)) {
         st->alert_policy_deny++;
         st->last_alert    = ALERT_POLICY_DENY;
         st->last_alert_ns = now_ns;
         set_tx_response(st, reply, CAN_ID_UWB_RSP, seq, UWB_RSP_SUBCMD,
                         DECISION_DENY, REASON_DUP_SEQ);
         snprintf(logbuf, sizeof(logbuf),
-                 "UWB DENY(DUP_SEQ): seq=0x%02X replayed", seq);
+                 "UWB DENY(DUP_SEQ): seq=0x%02X dup/out-of-order", seq);
         push_event(st, now_ns, logbuf);
         reply->status = ALERT_POLICY_DENY;
         return;
@@ -367,14 +376,14 @@ static void handle_door_cmd(guard_state_t *st, const can_frame_msg_t *f,
         return;
     }
 
-    if (st->has_door_seq && seq == st->last_door_seq) {
+    if (!is_seq_valid_forward(st->has_door_seq, st->last_door_seq, seq)) {
         st->alert_policy_deny++;
         st->last_alert    = ALERT_POLICY_DENY;
         st->last_alert_ns = now_ns;
         set_tx_response(st, reply, CAN_ID_DOOR_RSP, seq, cmd,
                         DECISION_DENY, REASON_DUP_SEQ);
         snprintf(logbuf, sizeof(logbuf),
-                 "DOOR DENY(DUP_SEQ): seq=0x%02X replayed", seq);
+                 "DOOR DENY(DUP_SEQ): seq=0x%02X dup/out-of-order", seq);
         push_event(st, now_ns, logbuf);
         reply->status = ALERT_POLICY_DENY;
         return;

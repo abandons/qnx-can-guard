@@ -1,79 +1,81 @@
 1
-00:00:00,500 --> 00:00:07,500
-Modern vehicles depend on CAN bus for safety-critical control,
-yet legacy CAN lacks authentication and driver crashes can blind safety monitors.
+00:00:00,500 --> 00:00:08,000
+Modern vehicles rely on CAN bus for critical control, yet legacy CAN lacks
+authentication and a crashed driver can take down safety monitoring.
 
 2
-00:00:07,800 --> 00:00:15,500
-Hi, I'm Jeffrey, and this is QNX-CAN-Guard — a self-healing vehicle CAN
-safety policy and arbitration prototype on QNX OS 8.0 and Raspberry Pi 4B.
+00:00:08,500 --> 00:00:15,500
+This is QNX-CAN-Guard — a self-healing CAN safety policy and arbitration
+prototype running on QNX OS 8.0 and Raspberry Pi 4B over a 500 kbps Classic CAN bus.
 
 3
-00:00:16,000 --> 00:00:22,000
-Here is our real physical 500 kbps CAN bench:
-Linux PCAN-USB FD wired with dual 120-ohm termination to MKS CANable on QNX 8.0.
+00:00:16,000 --> 00:00:23,500
+Instead of a monolithic kernel, QNX isolates bus I/O in can_rx_drv and runs
+the policy engine inside a POSIX Resource Manager at /dev/can_guard.
 
 4
-00:00:22,500 --> 00:00:31,500
-Instead of a monolithic kernel, QNX-CAN-Guard isolates untrusted bus I/O in can_rx_drv,
-which exchanges frames via native synchronous MsgSend and MsgReply IPC.
+00:00:24,000 --> 00:00:30,500
+Frames and decisions travel synchronously over native MsgSend and MsgReply IPC,
+while ha_supervisor watches the driver for faults.
 
 5
-00:00:32,000 --> 00:00:41,000
-can_guard_resmgr runs the v2.0 policy engine as a POSIX Resource Manager at /dev/can_guard,
-while ha_supervisor monitors both crashes and 600-millisecond hangs.
+00:00:31,000 --> 00:00:39,500
+[STAGE 1: SIMULATED RELAY-RISK DENIED]
+With the IVI in standby, a synthetic UWB input arrives at 1 meter with weak -95 dBm RSSI.
 
 6
-00:00:41,500 --> 00:00:48,000
-Let's start the live system. On the bottom-left, our Qt IVI cockpit starts in
-low-power STANDBY mode, waiting for the owner's Digital Key.
+00:00:40,000 --> 00:00:47,000
+QNX immediately wakes, replies 0x410 DENY (RSSI_MISMATCH),
+and the simulated vehicle keeps the door locked.
 
 7
-00:00:48,500 --> 00:00:56,500
-First, a UWB relay attack arrives at 1 meter with suspiciously weak RSSI (-95 dBm).
-QNX immediately wakes, replies 0x410 DENY (RSSI_MISMATCH), and keeps the car locked.
+00:00:47,500 --> 00:00:57,500
+[STAGE 2: SYNTHETIC UWB APPROACH -> ONE-TIME TOKEN]
+As the synthetic owner approaches from 15 meters, the welcome light triggers under 10 meters;
+at 1 meter, QNX issues a one-time 3-second token and approves 0x400 ALLOW unlock.
 
 8
-00:00:57,000 --> 00:01:06,500
-Now the real owner walks in from 15 meters. Under 10 meters, the welcome light
-activates; at 1 meter, QNX issues a one-time 3-second token and unlocks the door.
+00:00:58,000 --> 00:01:05,500
+The token is consumed immediately. Once inside, the door locks, the engine starts,
+and the IVI switches to the digital instrument cluster as we accelerate to 60 km/h.
 
 9
-00:01:07,000 --> 00:01:15,500
-Once inside, the door auto-locks, the engine starts, and the IVI smoothly switches
-to the digital instrument cluster as we accelerate to 60 km/h with realistic gear shifts.
+00:01:06,000 --> 00:01:16,000
+[STAGE 3: BLOCKED WHILE DRIVING]
+At 60 km/h in Drive, a door unlock command is sent. QNX replies 0x400 DENY
+(UNSAFE_VEHICLE_STATE) and the IVI keeps Safe-Lock engaged.
 
 10
-00:01:16,000 --> 00:01:24,500
-While driving, we inject five real-world attacks. First, an unsafe door unlock
-is blocked on 0x400 with UNSAFE_VEHICLE_STATE, keeping Safe-Lock engaged.
+00:01:16,500 --> 00:01:26,500
+Replaying the same sequence number is rejected with DUP_SEQ by our 8-bit forward window
+(policy-level duplicate detection; production adds cryptographic SecOC).
 
 11
-00:01:25,000 --> 00:01:33,500
-Next, replaying the same sequence number is rejected with DUP_SEQ,
-and a sudden speed spoof jump to 210 km/h is blocked without corrupting the cluster.
+00:01:27,000 --> 00:01:38,500
+Next, a sudden 210 km/h speed spoof jump is rejected as SPOOF_ALERT,
+leaving the digital speedometer completely uncorrupted at 60 km/h.
 
 12
-00:01:34,000 --> 00:01:44,500
-An unknown ID 0x666 is silently dropped, and a per-ID bus flood triggers FLOOD_ALERT
-before cleanly auto-recovering to green NORMAL after 5 quiet seconds.
+00:01:39,000 --> 00:01:51,000
+[STAGE 4: DRIVER CRASH -> RECOVERED]
+Now we forcibly kill the CAN driver in the bottom-right pane using sudo slay -9 can_rx_drv.
 
 13
-00:01:45,000 --> 00:01:55,500
-Now for QNX microkernel self-healing. Watch the right panel as we crash the driver
-with sudo slay -9 can_rx_drv — ha_supervisor spawns a fresh PID in ~1 millisecond.
+00:01:51,500 --> 00:02:04,500
+Watch the QNX panel: ha_supervisor detects the crash and spawns a new driver PID
+within milliseconds — reporting Spawn, Driver Ready, and End-to-End RX latencies separately.
 
 14
-00:01:56,000 --> 00:02:08,500
-Notice /dev/can_guard never went down and zero frame or alert counters were lost.
-Next, we freeze the driver using sudo slay -s STOP to simulate a silent hang.
+00:02:05,000 --> 00:02:15,500
+Crucially, /dev/can_guard never goes down, accumulated frame and alert counters
+are preserved with zero state reset, and 20 msg/s monitoring resumes seamlessly.
 
 15
-00:02:09,000 --> 00:02:20,500
-Within 600 milliseconds, the missed heartbeat triggers automatic kill-and-respawn,
-restoring 20 msg/s CAN reception seamlessly across Crash and Hang faults.
+00:02:16,000 --> 00:02:27,500
+All source code, 6 C99 host unit test suites, GitHub Actions CI, automated Crash and
+600 ms Hang benchmarks, and the Qt IVI are open-source on GitHub.
 
 16
-00:02:21,000 --> 00:02:34,000
-All source code, host unit tests, automated benchmarks, Qt IVI, and a step-by-step
-Raspberry Pi 4B QNX 8.0 Codelab are open-source on GitHub. Thanks for watching!
+00:02:28,000 --> 00:02:38,000
+Follow our step-by-step Raspberry Pi 4B QNX 8.0 Codelab — including user-space
+devc-serusb bring-up with zero kernel rebuilds — to reproduce it yourself. Thanks!

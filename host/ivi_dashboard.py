@@ -55,12 +55,12 @@ ZONE_NAMES = {0: "DRIVER", 1: "TRUNK", 2: "APPROACH"}
 REASON_NAMES = {
     0x00: "OK",
     0x01: "ERR_FORMAT",
-    0x02: "DUP_SEQ (Replay Blocked)",
+    0x02: "DUP_SEQ (Duplicate/Out-of-Order Seq)",
     0x03: "TELEMETRY_STALE (Fail-Safe)",
-    0x04: "UNSAFE_VEHICLE_STATE (Safe-Lock)",
+    0x04: "UNSAFE_VEHICLE_STATE (Blocked While Driving)",
     0x05: "AUTH_MISSING_OR_EXPIRED",
     0x06: "UWB_DIST_EXCEEDED (>3.0m)",
-    0x07: "UWB_RSSI_MISMATCH (Relay Attack!)",
+    0x07: "SIMULATED RELAY-RISK DENIED (RSSI_MISMATCH)",
     0x08: "UWB_AUTH_FLAG_INVALID",
     0x09: "RATE_LIMITED (Bus Flood)",
 }
@@ -329,7 +329,7 @@ class ApproachRadarWidget(QtWidgets.QWidget):
         rx = int(w * 0.74)
         p.setPen(QtGui.QColor("#94A3B8"))
         p.setFont(ui_font(10))
-        p.drawText(rx, 46, "DIGITAL KEY STATUS")
+        p.drawText(rx, 46, "SYNTHETIC UWB / KEY STATUS")
 
         door_txt = "UNLOCKED" if unlocked else "LOCKED"
         door_col = QtGui.QColor("#22C55E") if unlocked else QtGui.QColor("#F87171")
@@ -485,7 +485,7 @@ class IviWindow(QtWidgets.QMainWindow):
             self.mode_lbl.setText("MODE: DIGITAL INSTRUMENT CLUSTER (DRIVING)")
         elif has_uwb:
             self.stack.setCurrentIndex(1)
-            self.mode_lbl.setText("MODE: DIGITAL KEY APPROACH (AWAKE)")
+            self.mode_lbl.setText("MODE: SYNTHETIC UWB APPROACH (AWAKE)")
         else:
             self.stack.setCurrentIndex(0)
             self.mode_lbl.setText("MODE: IVI STANDBY (SLEEP)")

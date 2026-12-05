@@ -8,6 +8,7 @@ import argparse
 import math
 import random
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -231,36 +232,38 @@ class VehicleSim:
             time.sleep(0.32)
         print("[JOURNEY] === Now cruising at ~60 km/h (ready for attack / self-healing tests) ===\n")
 
-    def run_deterministic_demo(self) -> None:
+    def run_deterministic_demo(self, ssh_fault_target: str = "") -> None:
         """
-        Fixed-timing (~55s) deterministic demo script tailored for the <3-min Hackathon video.
-        No random branches; leaves vehicle cruising at 60 km/h for live Crash/Hang injection.
+        Fixed-timing (~42s) deterministic demo script aligned with the 2:40 video timeline.
+        No random branches; optionally triggers QNX crash recovery via --ssh-fault.
         """
         print("\n=================================================================")
-        print("[AUTO-DEMO] Starting Deterministic QNX-CAN-Guard v2.0 Demo (~55s)")
+        print("[AUTO-DEMO] QNX-CAN-Guard v2.0 — Deterministic Demo (~42s)")
         print("=================================================================")
 
-        # Phase 1: Parked + Relay Attack blocked
-        print("\n[AUTO-DEMO 1/4] Parked -> Injecting UWB Relay Attack (1.0m, -95dBm)...")
+        # Stage 1: Parked + Simulated Relay-Risk Denied (~4.5s)
+        print("\n>>> [STAGE 1] SIMULATED RELAY-RISK DENIED (Synthetic UWB: 1.0m, -95dBm) <<<")
         self.set_parked()
         time.sleep(1.0)
         self.send_uwb_auth(dist_cm=100, rssi_dbm=-95, auth_flag=1, zone=UWB_ZONE_DRIVER)
         time.sleep(3.5)
 
-        # Phase 2: Owner Approach (15m -> <10m Welcome -> 1.0m Driver -> Unlock -> Drive)
-        print("\n[AUTO-DEMO 2/4] Owner Approaching (15m -> <10m Welcome -> 1.0m Unlock -> Drive)...")
+        # Stage 2: Synthetic UWB Approach -> One-Time Token Unlock -> Start & Drive (~12s)
+        print("\n>>> [STAGE 2] SYNTHETIC UWB APPROACH -> ONE-TIME TOKEN UNLOCK <<<")
         for dist_cm, rssi in [(1500, -86), (1200, -80), (900, -74), (600, -68), (350, -62)]:
             if dist_cm == 900:
-                print("[AUTO-DEMO] >>> Owner entered <10m Welcome Zone <<<")
+                print("[AUTO-DEMO] Owner entered <10m Welcome Zone (IVI Wake + Welcome Light)")
             self.send_uwb_auth(dist_cm=dist_cm, rssi_dbm=rssi, auth_flag=1, zone=UWB_ZONE_APPROACH)
-            time.sleep(0.55)
+            time.sleep(0.6)
 
+        print("[AUTO-DEMO] 0x210 (1.0m, -55dBm) -> expect 0x410 ALLOW (3.0s one-time token)")
         self.send_uwb_auth(dist_cm=100, rssi_dbm=-55, auth_flag=1, zone=UWB_ZONE_DRIVER)
-        time.sleep(0.45)
+        time.sleep(0.6)
+        print("[AUTO-DEMO] 0x200 UNLOCK -> expect 0x400 ALLOW -> Actuator UNLOCKED")
         self.send_door_cmd(DOOR_CMD_UNLOCK)
-        time.sleep(2.2)
+        time.sleep(2.5)
 
-        print("[AUTO-DEMO] Owner inside -> Auto LOCK -> Start Engine & Accelerate to 60 km/h...")
+        print("[AUTO-DEMO] Owner inside -> Auto LOCK -> Start Engine & AT Acceleration...")
         self.send_door_cmd(DOOR_CMD_LOCK)
         time.sleep(0.5)
         for spd in [8.0, 16.0, 24.0, 34.0, 44.0, 52.0, 60.0]:
@@ -271,31 +274,33 @@ class VehicleSim:
                 self.speed_kmh = spd
                 self.rpm = self._realistic_rpm(spd, accel=True)
             time.sleep(0.32)
-        time.sleep(1.2)
+        time.sleep(1.5)
 
-        # Phase 3: Driving Attacks (Unsafe Unlock, Replay, Speed Spoof, Unknown ID, Flood)
-        print("\n[AUTO-DEMO 3/4] Driving at 60 km/h -> Injecting Safety & Security Attacks...")
+        # Stage 3: Driving Protection — Blocked While Driving, Replay & Speed Spoof (~13s)
+        print("\n>>> [STAGE 3] BLOCKED WHILE DRIVING (60 km/h, Gear D) <<<")
         self.send_door_cmd(DOOR_CMD_UNLOCK)
-        time.sleep(3.5)
+        time.sleep(4.0)
 
+        print("\n>>> [STAGE 3b] DUPLICATE / OUT-OF-ORDER SEQ REJECTED (DUP_SEQ) <<<")
         self.replay_last_door_cmd()
-        time.sleep(3.5)
+        time.sleep(4.0)
 
+        print("\n>>> [STAGE 3c] SPEED SPOOFING REJECTED (210 km/h jump) <<<")
         self.inject_speed_spoof()
-        time.sleep(3.5)
+        time.sleep(4.5)
 
-        self.inject_unknown_id()
-        time.sleep(3.5)
-
-        self.inject_flood()
-        print("[AUTO-DEMO] Waiting 5.5s for FLOOD_ALERT auto-recovery back to NORMAL...")
-        time.sleep(5.5)
-
-        # Phase 4: Prompt for live QNX Self-Healing (Crash + Hang)
+        # Stage 4: Driver Crash -> Microkernel Self-Healing
         print("\n=================================================================")
-        print("[AUTO-DEMO 4/4] Bus steady at 60 km/h (20 msg/s).")
-        print("  >>> NOW RUN ON PI 4B (Crash) : sudo slay -9 can_rx_drv")
-        print("  >>> THEN RUN ON PI 4B (Hang) : sudo slay -s STOP can_rx_drv")
+        print(">>> [STAGE 4] DRIVER CRASH -> RECOVERED (Watch Old PID -> New PID) <<<")
+        if ssh_fault_target:
+            for c in (3, 2, 1):
+                print(f"[AUTO-DEMO] Triggering sudo slay -9 can_rx_drv on {ssh_fault_target} in {c}...")
+                time.sleep(1.0)
+            subprocess.run(["ssh", ssh_fault_target, "sudo slay -9 can_rx_drv"], check=False)
+            print("[AUTO-DEMO] Crash injected! Observe QNX Spawn / Ready / E2E RX & preserved state.")
+        else:
+            print("  Bus steady at ~60 km/h (20 msg/s).")
+            print("  >>> NOW RUN IN BOTTOM-RIGHT PI 4B PANE: sudo slay -9 can_rx_drv")
         print("=================================================================\n")
 
     def send_door_cmd(self, cmd: int) -> None:
@@ -336,28 +341,29 @@ class VehicleSim:
 
 
 def print_menu() -> None:
-    print("\n================ PCAN Vehicle ECU Simulator v2.0 ================")
-    print("  [d] AUTO DEMO (Fixed ~55s script for 3-min video recording)")
+    print("\n================ HOST SIMULATOR (QNX-CAN-Guard v2.0) ================")
+    print("  [d] AUTO DEMO (Fixed ~42s timeline for 2:40 video recording)")
     print("  [a] Owner Approach (15m -> <10m Welcome -> [Trunk] -> 1m Unlock -> Drive)")
-    print("  [1] Normal Driving (60 km/h, Gear D)")
+    print("  [1] Normal Driving (~60 km/h, Gear D)")
     print("  [2] Park Vehicle   (0 km/h, Gear P)")
-    print("  [3] Send Valid UWB Auth   (0x210: 1.0m, -55dBm, flag=1 -> 3s token)")
+    print("  [3] Synthetic UWB Auth    (0x210: 1.0m, -55dBm, flag=1 -> 3s token)")
     print("  [4] Send Door UNLOCK      (0x200 -> needs Park + Fresh + UWB token)")
     print("  [5] Send Door LOCK        (0x200 -> always ALLOW)")
-    print("  [6] ATTACK: Replay 0x200  (expect DENY REASON_DUP_SEQ)")
-    print("  [7] ATTACK: Relay Attack  (0x210: 1.0m, -95dBm -> RSSI_MISMATCH)")
-    print("  [8] ATTACK: Speed Spoof   (210.0 km/h sudden jump)")
-    print("  [9] ATTACK: Unknown ID    (0x666 -> silent drop)")
-    print("  [0] ATTACK: Per-ID Flood  (0x101 >25/s + 0x200 >10/s)")
+    print("  [6] TEST: Duplicate Seq   (0x200 -> expect DENY REASON_DUP_SEQ)")
+    print("  [7] TEST: Sim Relay-Risk  (0x210: 1.0m, -95dBm -> RSSI_MISMATCH)")
+    print("  [8] TEST: Speed Spoof     (210.0 km/h sudden jump)")
+    print("  [9] TEST: Unknown ID      (0x666 -> silent drop)")
+    print("  [0] TEST: Per-ID Flood    (0x101 >25/s + 0x200 >10/s)")
     print("  [t] Toggle Telemetry TX   (test 1s TELEMETRY_STALE Fail-Safe)")
     print("  [q] Quit")
-    print("=================================================================")
+    print("=====================================================================")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="QNX-CAN-Guard v2.0 ECU Simulator")
     parser.add_argument("-c", "--channel", default="can0", help="SocketCAN channel (default: can0)")
-    parser.add_argument("--auto-demo", action="store_true", help="Run fixed ~55s demo immediately")
+    parser.add_argument("--auto-demo", action="store_true", help="Run fixed ~42s demo immediately")
+    parser.add_argument("--ssh-fault", default="", help="Optional SSH target (e.g. qnxuser@<PI4_IP>) to trigger slay -9 automatically")
     args = parser.parse_args()
 
     try:
@@ -374,14 +380,14 @@ def main() -> int:
     rx_t.start()
 
     if args.auto_demo:
-        sim.run_deterministic_demo()
+        sim.run_deterministic_demo(ssh_fault_target=args.ssh_fault)
 
     print_menu()
     try:
         while True:
             cmd = input("Select action > ").strip().lower()
             if cmd == "d":
-                sim.run_deterministic_demo()
+                sim.run_deterministic_demo(ssh_fault_target=args.ssh_fault)
             elif cmd == "a":
                 sim.owner_approach_and_drive()
             elif cmd == "1":

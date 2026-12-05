@@ -22,11 +22,11 @@ In modern automotive architectures, Electronic Control Units (ECUs) rely heavily
 We built **QNX-CAN-Guard** to demonstrate how **QNX OS 8.0** addresses both challenges on real physical CAN hardware: isolating untrusted bus I/O into a user-space driver, running a deterministic safety policy & arbitration engine inside a POSIX Resource Manager (`/dev/can_guard`), and supervising driver health for both crash and hang self-healing.
 
 ## What It Does
-Running on an isolated physical 500 kbps CAN bench (**Linux Host with PCAN-USB FD** ↔ **Twisted Pair + Dual 120 Ω Termination** ↔ **MKS CANable V2.0 Pro S on Raspberry Pi 4B running QNX OS 8.0**), QNX-CAN-Guard operates as a **Bidirectional CAN Safety Policy & Arbitration Prototype**:
+Running on an isolated physical **500 kbps Classic CAN 2.0A** bench (**Linux Host with PCAN-USB FD in Classic CAN mode** ↔ **Twisted Pair + Dual 120 Ω Termination** ↔ **MKS CANable V2.0 Pro S on Raspberry Pi 4B running QNX OS 8.0**), QNX-CAN-Guard operates as a **Bidirectional CAN Safety Policy & Arbitration Prototype** *(plaintext `seq` and synthetic UWB fields demonstrate policy arbitration and duplicate/out-of-order detection without claiming cryptographic authentication or dual-bus physical inline blocking)*:
 
 1. **Bidirectional CAN Policy Arbitration (`0x200`/`0x210` → `0x400`/`0x410`)**:
-   - Evaluates commands synchronously and transmits `ALLOW`/`DENY` decisions with formal `reason_code` enums (`0x00–0x09`) back onto the physical CAN bus. The host-side simulated door actuator unlocks **only** upon receiving `0x400 ALLOW`.
-   - Enforces **per-CAN-ID transaction sequence numbers (`seq`)** with natural `0xFF → 0x00` wrap-around to block replay attacks (`REASON_DUP_SEQ`).
+   - Evaluates commands synchronously and transmits `ALLOW`/`DENY` decisions with formal `reason_code` enums (`0x00–0x09`) back onto the physical CAN bus. The host-side simulated door actuator and Qt IVI unlock **only** upon receiving `0x400 ALLOW`.
+   - Enforces **per-CAN-ID 8-bit forward-window sequence checking (`1 <= delta <= 127`)** with natural `0xFF → 0x00` wrap-around to reject duplicate or stale/out-of-order requests (`REASON_DUP_SEQ`).
 2. **Two-Stage Synthetic UWB Authorization & Telemetry Fail-Safe**:
    - `0x210` (Synthetic UWB Ranging Policy Input) checks distance (`≤ 300 cm`), near-range RSSI consistency (`≤ 150 cm & ≥ -85 dBm`), and `auth_flag == 1`, issuing a **one-time 3.0 s TTL token** that is immediately consumed upon `0x200 UNLOCK`.
    - Enforces a **1,000 ms telemetry freshness Fail-Safe**: if `0x100` (Speed/Gear) is missing or stale, all `UNLOCK` requests are denied (`REASON_TELEMETRY_STALE`), while `LOCK` remains unconditionally allowed.
@@ -54,11 +54,11 @@ Running on an isolated physical 500 kbps CAN bench (**Linux Host with PCAN-USB F
 4. **Zero-Latency Crash Detection Alongside Hang Detection**: Used a non-blocking `SIGCHLD` self-pipe multiplexed with the heartbeat pipe in `poll()`, preserving ~1 ms crash spawn latency while cleanly catching `SIGSTOP` hangs at 600 ms.
 
 ## Accomplishments That We're Proud Of
-- **100% Real Physical CAN Bus Verification**: End-to-end 500 kbps communication between PCAN-USB FD and QNX 8.0 on Raspberry Pi 4B over `4,000+` frames at `20 msg/s`.
-- **Verified Self-Healing Benchmarks**:
-  - v1.0 `sudo slay -9 can_rx_drv`: `1.08 ms` and `1.17 ms` spawn recovery with zero state reset.
-  - v2.0 `bench_self_heal.sh 10 3` (Pi 4B QNX 8.0): `[TODO: paste Min/Median/Max for Crash Spawn/Ready/E2E & Hang Detect/Spawn/Ready/E2E]`.
-- **Complete Engineering Package**: Open-source C/Python codebase, 6 host-side unit test suites (`make -C qnx test`), formal v2.0 protocol spec, and step-by-step RPi 4B QNX 8.0 Codelab (`docs/CODELAB_RPI4_QNX8.md`).
+- **100% Real Physical Classic CAN 2.0A Verification**: End-to-end 500 kbps communication between PCAN-USB (Classic CAN mode) and QNX 8.0 on Raspberry Pi 4B over `4,000+` frames at `20 msg/s`.
+- **Transparent Self-Healing Benchmarks**:
+  - **v1.0 Pi 4B verified** (`sudo slay -9 can_rx_drv`, 2 samples): `1.08 ms` and `1.17 ms` `posix_spawn` call latency with zero state reset in `/dev/can_guard`.
+  - **v2.0 Pi 4B benchmark (`bench_self_heal.sh 10 3`)**: `[TODO: paste Min/Median/Max for Crash Spawn/Ready/E2E RX & Hang Detect/Spawn/Ready/E2E RX after Pi 4B run]`.
+- **Complete Engineering Package**: Open-source C/Python codebase, 6 C99 host-side unit test suites (`make -C qnx test`) + GitHub Actions CI, Qt IVI digital cockpit, formal v2.0 protocol spec, and step-by-step RPi 4B QNX 8.0 Codelab (`docs/CODELAB_RPI4_QNX8.md`).
 
 ## What We Learned
 - How cleanly QNX's microkernel decouples user-space drivers, synchronous IPC, and POSIX device interfaces—making both crash and hang fault containment straightforward without kernel rebuilds.

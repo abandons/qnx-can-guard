@@ -136,6 +136,7 @@ static void render_dashboard(const char *buf, int clear_screen) {
            C_RESET);
     printf(" System Status : %s%-14s" C_RESET " | Telemetry: %s%-6s" C_RESET " | Uptime: %ss\n",
            st_color, status, tm_color, telem, uptime);
+    printf(" QNX Decision  : %s>>> %-52s <<<" C_RESET "\n", arb_color, last_arb);
     printf("------------------------------------------------------------------------\n");
     printf(C_BOLD " [Vehicle Telemetry & Policy Arbitration]\n" C_RESET);
     printf("   Speed : %6s km/h | Gear : %-3s | RPM : %5s | Brake : %-8s\n",
@@ -143,8 +144,8 @@ static void render_dashboard(const char *buf, int clear_screen) {
     printf("   Door  : %s%-10s" C_RESET "  | UWB Range : %s%-26s" C_RESET " | Token: %s%s" C_RESET "\n",
            door_color, door, rng_color, uwb_range, uwb_color, uwb_auth);
     printf("   Arb   : " C_GREEN "ALLOW=%-4s" C_RESET " " C_RED "DENY=%-4s" C_RESET
-           " | Last: %s%s" C_RESET "\n",
-           arb_allow, arb_deny, arb_color, last_arb);
+           " (Synthetic UWB / Policy Prototype)\n",
+           arb_allow, arb_deny);
     printf("------------------------------------------------------------------------\n");
     printf(C_BOLD " [Security & CAN Bus Stats]\n" C_RESET);
     printf("   Frames : Total=%-7s Valid=%-7s Rate=%s msg/s\n", total, valid, rate);
