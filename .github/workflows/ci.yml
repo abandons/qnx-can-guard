@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run C99 Policy & SLCAN Unit Tests (-Wall -Wextra -Werror)
+        run: make -C qnx test
+
+      - name: Preview guard_cli v2.0 Dashboard (Host Binary)
+        run: ./qnx/build/guard_cli_host --demo-preview
+
+      - name: Check Python Host Scripts Syntax
+        run: python3 -m py_compile host/pc_ecu_sim.py host/ivi_dashboard.py
+
+      - name: Check QNX Shell Scripts Syntax
+        run: sh -n qnx/run_guard.sh && sh -n qnx/bench_self_heal.sh

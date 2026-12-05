@@ -1,5 +1,7 @@
 # QNX-CAN-Guard
 
+[![CI](https://github.com/abandons/qnx-can-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/abandons/qnx-can-guard/actions/workflows/ci.yml)
+
 > [English](README.md) | [繁體中文](README.zh-TW.md)
 
 **Self-Healing Vehicle CAN Safety Policy & Arbitration Prototype on QNX OS 8.0 (Raspberry Pi 4B + Real Physical CAN Bus)**
@@ -13,13 +15,19 @@ Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a re
 ## Documentation (Bilingual EN / 繁體中文)
 
 - **Step-by-Step Codelab**: [English](docs/CODELAB_RPI4_QNX8.md) | [繁體中文](docs/CODELAB_RPI4_QNX8.zh-TW.md)
-- **3-Minute Demo Script**: [English](docs/DEMO_SCRIPT.md) | [繁體中文](docs/DEMO_SCRIPT.zh-TW.md)
+- **3-Minute Demo Script & Subtitles**: [English](docs/DEMO_SCRIPT.md) | [繁體中文](docs/DEMO_SCRIPT.zh-TW.md) | [English SRT Subtitles](docs/demo_subtitles.en.srt)
 - **Devpost Submission Draft**: [English](docs/DEVPOST_SUBMISSION.md) | [繁體中文](docs/DEVPOST_SUBMISSION.zh-TW.md)
 - **v2.0 CAN Protocol & Policy Spec**: [English](docs/PROTOCOL_SPEC_V2.md) | [繁體中文](docs/PROTOCOL_SPEC_V2.zh-TW.md)
 
 ---
 
 ## System Architecture (v2.0 Bidirectional Arbitration + Hang Supervision)
+
+![QNX-CAN-Guard v2.0 Architecture](docs/assets/architecture-v2.svg)
+
+### Vehicle IVI Cockpit (Standby → UWB Approach Radar → Driving Instrument Cluster)
+
+![Qt IVI Three Modes](docs/assets/ivi-three-modes.png)
 
 ```mermaid
 flowchart LR

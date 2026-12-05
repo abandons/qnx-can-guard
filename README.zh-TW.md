@@ -1,5 +1,7 @@
 # QNX-CAN-Guard（繁體中文版）
 
+[![CI](https://github.com/abandons/qnx-can-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/abandons/qnx-can-guard/actions/workflows/ci.yml)
+
 > [English](README.md) | [繁體中文](README.zh-TW.md)
 
 **跑在 Raspberry Pi 4B ＋ QNX OS 8.0 ＋ 實體 CAN Bus 上的自癒型車用 CAN 安全政策仲裁原型**
@@ -13,13 +15,19 @@
 ## 專案文件（中英雙語對照）
 
 - **完整實戰教學（Codelab）**：[English](docs/CODELAB_RPI4_QNX8.md) | [繁體中文](docs/CODELAB_RPI4_QNX8.zh-TW.md)
-- **3 分鐘 Demo 影片腳本與講稿**：[English](docs/DEMO_SCRIPT.md) | [繁體中文](docs/DEMO_SCRIPT.zh-TW.md)
+- **3 分鐘 Demo 影片腳本與字幕**：[English](docs/DEMO_SCRIPT.md) | [繁體中文](docs/DEMO_SCRIPT.zh-TW.md) | [英文字幕檔 (.srt)](docs/demo_subtitles.en.srt)
 - **Devpost 投稿文案草稿**：[English](docs/DEVPOST_SUBMISSION.md) | [繁體中文](docs/DEVPOST_SUBMISSION.zh-TW.md)
 - **v2.0 CAN 協定與安全政策規格書**：[English](docs/PROTOCOL_SPEC_V2.md) | [繁體中文](docs/PROTOCOL_SPEC_V2.zh-TW.md)
 
 ---
 
 ## 系統架構（v2.0 雙向仲裁 ＋ Hang 監控）
+
+![QNX-CAN-Guard v2.0 系統架構圖](docs/assets/architecture-v2.svg)
+
+### 車機 IVI 三態展示（Standby 待機 → UWB 靠近雷達 → 數位汽車儀表板）
+
+![Qt IVI 三態畫面展示](docs/assets/ivi-three-modes.png)
 
 ```mermaid
 flowchart LR

@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070B14"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="qnxBox" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0C253A"/>
+      <stop offset="100%" stop-color="#091929"/>
+    </linearGradient>
+    <linearGradient id="hostBox" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#141E33"/>
+      <stop offset="100%" stop-color="#0D1424"/>
+    </linearGradient>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22C55E"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FACC15"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+
+  <!-- Header -->
+  <text x="640" y="50" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="28" font-weight="700" text-anchor="middle">
+    QNX-CAN-Guard v2.0 — Self-Healing Vehicle CAN Safety &amp; Arbitration Architecture
+  </text>
+  <text x="640" y="78" fill="#94A3B8" font-family="Helvetica, Arial, sans-serif" font-size="15" text-anchor="middle">
+    QNX OS 8.0 Microkernel on Raspberry Pi 4B · Bidirectional Physical 500 kbps CAN Bus · Crash (~1 ms) + Hang (600 ms) Self-Healing
+  </text>
+
+  <!-- Left: Linux Host -->
+  <rect x="40" y="110" width="350" height="465" rx="16" fill="url(#hostBox)" stroke="#334155" stroke-width="2"/>
+  <text x="215" y="144" fill="#38BDF8" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" text-anchor="middle">
+    Linux Host (Vehicle ECU &amp; IVI)
+  </text>
+
+  <rect x="68" y="168" width="294" height="106" rx="10" fill="#1E293B" stroke="#38BDF8" stroke-width="1.5"/>
+  <text x="215" y="196" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">host/pc_ecu_sim.py</text>
+  <text x="215" y="220" fill="#CBD5E1" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">0x100/0x101 Telemetry (20 msg/s)</text>
+  <text x="215" y="240" fill="#CBD5E1" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">0x210 UWB Auth · 0x200 Door CMD</text>
+  <text x="215" y="260" fill="#FACC15" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">Attacks: Relay, Replay, Spoof, Flood</text>
+
+  <rect x="68" y="294" width="294" height="106" rx="10" fill="#1E293B" stroke="#22C55E" stroke-width="1.5"/>
+  <text x="215" y="322" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">host/ivi_dashboard.py (Qt IVI)</text>
+  <text x="215" y="346" fill="#CBD5E1" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">Standby -> 15m UWB Approach Radar</text>
+  <text x="215" y="366" fill="#CBD5E1" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">Driving Digital Instrument Cluster</text>
+  <text x="215" y="386" fill="#22C55E" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">Live QNX 0x400 / 0x410 Alert Banner</text>
+
+  <rect x="68" y="426" width="294" height="84" rx="10" fill="#0F172A" stroke="#64748B" stroke-width="1.5"/>
+  <text x="215" y="458" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">PCAN-USB FD (SocketCAN can0)</text>
+  <text x="215" y="482" fill="#94A3B8" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">DB9 Pin 7 (CAN_H) · Pin 2 (CAN_L) · Pin 3 (GND)</text>
+
+  <line x1="215" y1="274" x2="215" y2="294" stroke="#38BDF8" stroke-width="2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>
+  <line x1="215" y1="400" x2="215" y2="426" stroke="#22C55E" stroke-width="2" marker-end="url(#arrowGreen)" marker-start="url(#arrowGreen)"/>
+
+  <!-- Physical CAN Bus Bridge -->
+  <line x1="390" y1="468" x2="515" y2="468" stroke="#FACC15" stroke-width="4" marker-end="url(#arrowAmber)" marker-start="url(#arrowAmber)"/>
+  <rect x="402" y="392" width="102" height="64" rx="8" fill="#1E293B" stroke="#FACC15" stroke-width="1.5"/>
+  <text x="453" y="414" fill="#FACC15" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle">Physical CAN</text>
+  <text x="453" y="432" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">500 kbps</text>
+  <text x="453" y="448" fill="#94A3B8" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Dual 120 Ω</text>
+
+  <!-- Right: Raspberry Pi 4B QNX OS 8.0 -->
+  <rect x="515" y="110" width="725" height="465" rx="16" fill="url(#qnxBox)" stroke="#0284C7" stroke-width="2"/>
+  <text x="877" y="144" fill="#38BDF8" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" text-anchor="middle">
+    Raspberry Pi 4B — QNX OS 8.0 Microkernel (User-Space Fault Isolation)
+  </text>
+
+  <!-- CANable / devc-serusb -->
+  <rect x="542" y="426" width="205" height="84" rx="10" fill="#0F172A" stroke="#38BDF8" stroke-width="1.5"/>
+  <text x="644" y="454" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle">MKS CANable V2.0</text>
+  <text x="644" y="474" fill="#38BDF8" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">devc-serusb (User-Space)</text>
+  <text x="644" y="494" fill="#94A3B8" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">/dev/serusb1 (SLCAN)</text>
+
+  <!-- can_rx_drv -->
+  <rect x="542" y="255" width="205" height="122" rx="10" fill="#1E293B" stroke="#38BDF8" stroke-width="1.8"/>
+  <text x="644" y="284" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">can_rx_drv</text>
+  <text x="644" y="306" fill="#CBD5E1" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">poll() SLCAN RX &amp; TX</text>
+  <text x="644" y="326" fill="#CBD5E1" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">200 ms Heartbeat Pipe</text>
+  <text x="644" y="346" fill="#22C55E" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">MSG_DRV_READY Stage 2</text>
+  <text x="644" y="366" fill="#94A3B8" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">Isolated Untrusted Bus I/O</text>
+
+  <!-- ha_supervisor -->
+  <rect x="542" y="162" width="205" height="72" rx="10" fill="#2A1B14" stroke="#F97316" stroke-width="1.8"/>
+  <text x="644" y="188" fill="#FDBA74" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle">ha_supervisor (RT Priority)</text>
+  <text x="644" y="208" fill="#FED7AA" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">SIGCHLD Crash (~1ms) + 600ms Hang</text>
+  <text x="644" y="224" fill="#FB923C" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">posix_spawn() Auto Self-Healing</text>
+
+  <!-- can_guard_resmgr -->
+  <rect x="810" y="190" width="225" height="220" rx="12" fill="#0B2E22" stroke="#22C55E" stroke-width="2"/>
+  <text x="922" y="220" fill="#4ADE80" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="700" text-anchor="middle">can_guard_resmgr</text>
+  <text x="922" y="242" fill="#86EFAC" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle">POSIX /dev/can_guard</text>
+  <text x="922" y="270" fill="#E2E8F0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">• 0x200/0x210 -> 0x400/0x410</text>
+  <text x="922" y="292" fill="#E2E8F0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">• Per-ID seq Replay Protection</text>
+  <text x="922" y="314" fill="#E2E8F0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">• 3s One-Time UWB Token</text>
+  <text x="922" y="336" fill="#E2E8F0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">• 1s Telemetry Fail-Safe</text>
+  <text x="922" y="358" fill="#E2E8F0" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">• Per-ID Rate Limit + Spoof</text>
+  <text x="922" y="384" fill="#4ADE80" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle">Zero State Loss on Driver Restart</text>
+
+  <!-- guard_cli -->
+  <rect x="1068" y="245" width="148" height="110" rx="10" fill="#1E293B" stroke="#38BDF8" stroke-width="1.5"/>
+  <text x="1142" y="278" fill="#F8FAFC" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle">guard_cli</text>
+  <text x="1142" y="302" fill="#CBD5E1" font-family="Helvetica, Arial, sans-serif" font-size="12" text-anchor="middle">5 Hz ANSI TUI</text>
+  <text x="1142" y="324" fill="#94A3B8" font-family="Helvetica, Arial, sans-serif" font-size="11" text-anchor="middle">POSIX open()/read()</text>
+
+  <!-- Internal QNX Arrows -->
+  <line x1="644" y1="426" x2="644" y2="377" stroke="#38BDF8" stroke-width="2" marker-end="url(#arrowCyan)" marker-start="url(#arrowCyan)"/>
+  <line x1="644" y1="234" x2="644" y2="255" stroke="#F97316" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrowAmber)"/>
+  <line x1="747" y1="316" x2="810" y2="316" stroke="#22C55E" stroke-width="2.5" marker-end="url(#arrowGreen)" marker-start="url(#arrowGreen)"/>
+  <text x="778" y="305" fill="#4ADE80" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="700" text-anchor="middle">MsgSend</text>
+  <text x="778" y="332" fill="#4ADE80" font-family="Helvetica, Arial, sans-serif" font-size="10" font-weight="700" text-anchor="middle">MsgReply</text>
+  <line x1="747" y1="198" x2="810" y2="215" stroke="#F97316" stroke-width="1.8" marker-end="url(#arrowAmber)"/>
+  <line x1="1035" y1="300" x2="1068" y2="300" stroke="#38BDF8" stroke-width="2" marker-end="url(#arrowCyan)"/>
+
+  <!-- Footer Strip -->
+  <text x="640" y="612" fill="#64748B" font-family="Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle">
+    QNX Global Hackathon 2026 · Open-Source (MIT) · github.com/abandons/qnx-can-guard
+  </text>
+</svg>
