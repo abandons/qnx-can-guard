@@ -43,7 +43,7 @@ static const char *find_val(const char *buf, const char *key, char *out, size_t 
 }
 
 static const char *event_line_color(const char *line) {
-    if (strstr(line, "SELF-HEAL") != NULL) return C_CYAN;
+    if (strstr(line, "SELF-HEAL") != NULL || strstr(line, "WELCOME") != NULL) return C_CYAN;
     if (strstr(line, "FLOOD") != NULL || strstr(line, "BLOCKED") != NULL) return C_RED;
     if (strstr(line, "DENY") != NULL) return C_YELLOW;
     if (strstr(line, "ALLOW") != NULL) return C_GREEN;
@@ -75,7 +75,7 @@ static void render_events(const char *buf) {
 
 static void render_dashboard(const char *buf, int clear_screen) {
     char status[32], uptime[32], telem[16], speed[32], gear[16], rpm[32], brake[16], door[16];
-    char uwb_auth[48], last_arb[64], arb_allow[16], arb_deny[16];
+    char uwb_range[48], uwb_auth[48], last_arb[64], arb_allow[16], arb_deny[16];
     char total[32], valid[32], rate[32], alerts[32];
     char a_unk[16], a_door[16], a_spoof[16], a_flood[16], a_pol[16];
     char restarts[16], crashes[16], hangs[16], drv_pid[16], fault[16];
@@ -89,6 +89,7 @@ static void render_dashboard(const char *buf, int clear_screen) {
     find_val(buf, "RPM", rpm, sizeof(rpm));
     find_val(buf, "BRAKE", brake, sizeof(brake));
     find_val(buf, "DOOR", door, sizeof(door));
+    find_val(buf, "UWB_RANGE", uwb_range, sizeof(uwb_range));
     find_val(buf, "UWB_AUTH", uwb_auth, sizeof(uwb_auth));
     find_val(buf, "LAST_ARB", last_arb, sizeof(last_arb));
     find_val(buf, "ARB_ALLOW", arb_allow, sizeof(arb_allow));
@@ -115,6 +116,10 @@ static void render_dashboard(const char *buf, int clear_screen) {
     const char *st_color    = (strcmp(status, "NORMAL") == 0) ? C_GREEN : C_RED;
     const char *tm_color    = (strcmp(telem, "FRESH") == 0) ? C_GREEN : C_YELLOW;
     const char *door_color  = (strcmp(door, "UNLOCKED") == 0) ? C_CYAN : C_GREEN;
+    const char *rng_color   = (strstr(uwb_range, "DRIVER") != NULL || strstr(uwb_range, "TRUNK") != NULL)
+                                  ? C_GREEN
+                              : (strstr(uwb_range, "WELCOME") != NULL) ? C_CYAN
+                              : (strstr(uwb_range, "FAR") != NULL) ? C_YELLOW : C_DIM;
     const char *uwb_color   = (strncmp(uwb_auth, "VALID", 5) == 0) ? C_GREEN : C_DIM;
     const char *arb_color   = (strstr(last_arb, "ALLOW") != NULL) ? C_GREEN
                               : (strstr(last_arb, "DENY") != NULL) ? C_RED : C_DIM;
@@ -135,8 +140,8 @@ static void render_dashboard(const char *buf, int clear_screen) {
     printf(C_BOLD " [Vehicle Telemetry & Policy Arbitration]\n" C_RESET);
     printf("   Speed : %6s km/h | Gear : %-3s | RPM : %5s | Brake : %-8s\n",
            speed, gear, rpm, brake);
-    printf("   Door  : %s%-10s" C_RESET "  | UWB Token : %s%s" C_RESET "\n",
-           door_color, door, uwb_color, uwb_auth);
+    printf("   Door  : %s%-10s" C_RESET "  | UWB Range : %s%-26s" C_RESET " | Token: %s%s" C_RESET "\n",
+           door_color, door, rng_color, uwb_range, uwb_color, uwb_auth);
     printf("   Arb   : " C_GREEN "ALLOW=%-4s" C_RESET " " C_RED "DENY=%-4s" C_RESET
            " | Last: %s%s" C_RESET "\n",
            arb_allow, arb_deny, arb_color, last_arb);
@@ -170,7 +175,8 @@ static void run_demo_preview(void) {
         "RPM=800\n"
         "BRAKE=PRESSED\n"
         "DOOR=UNLOCKED\n"
-        "UWB_AUTH=VALID(2.4s,120cm,-55dBm)\n"
+        "UWB_RANGE=1.00m (-55dBm) [DRIVER]\n"
+        "UWB_AUTH=VALID(2.4s)\n"
         "LAST_ARB=0x400 seq=05 ALLOW(OK)\n"
         "ARB_ALLOW=3\n"
         "ARB_DENY=5\n"

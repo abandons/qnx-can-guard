@@ -5,6 +5,7 @@ Runs on Linux host with PCAN-USB FD (SocketCAN can0, 500 kbps).
 """
 
 import argparse
+import random
 import struct
 import sys
 import threading
@@ -25,6 +26,10 @@ GEAR_D = 3
 
 DOOR_CMD_LOCK   = 0x00
 DOOR_CMD_UNLOCK = 0x01
+
+UWB_ZONE_DRIVER   = 0x00
+UWB_ZONE_TRUNK    = 0x01
+UWB_ZONE_APPROACH = 0x02
 
 REASON_NAMES = {
     0x00: "REASON_OK",
@@ -149,11 +154,62 @@ class VehicleSim:
             state = "ON (20 msg/s)" if self.telemetry_enabled else "OFF (Fail-Safe stale test)"
         print(f"[SIM] Telemetry TX is now {state}")
 
-    def send_uwb_auth(self, dist_cm: int, rssi_dbm: int, auth_flag: int) -> None:
+    def send_uwb_auth(self, dist_cm: int, rssi_dbm: int, auth_flag: int, zone: int = UWB_ZONE_DRIVER) -> None:
         seq = self.next_uwb_seq()
-        payload = struct.pack(">BHbBB", seq, dist_cm, rssi_dbm, auth_flag, 0x00)
+        payload = struct.pack(">BHbBB", seq, dist_cm, rssi_dbm, auth_flag, zone)
         self.send_frame(CAN_ID_UWB_AUTH, payload)
-        print(f"[SIM] Sent 0x210 UWB_AUTH seq=0x{seq:02X} dist={dist_cm}cm rssi={rssi_dbm}dBm flag={auth_flag}")
+        zone_name = {0: "DRIVER", 1: "TRUNK", 2: "APPROACH"}.get(zone, str(zone))
+        print(f"[SIM] Sent 0x210 UWB_AUTH seq=0x{seq:02X} dist={dist_cm/100:.2f}m rssi={rssi_dbm}dBm flag={auth_flag} zone={zone_name}")
+
+    def owner_approach_and_drive(self) -> None:
+        """
+        Full Digital Key journey:
+        15m -> adult walking steps -> <10m welcome -> (optional random trunk visit)
+        -> 1.0m driver side -> auto unlock -> start engine & smooth drive to 60 km/h.
+        """
+        print("\n[JOURNEY] === Owner Approach & Drive Scenario Started ===")
+        self.set_parked()
+        time.sleep(0.5)
+
+        # 1. Walking from 15.0m down to 4.5m (~1.5m / 2 adult steps per tick)
+        welcome_shown = False
+        for dist_cm in [1500, 1350, 1200, 1050, 900, 750, 600, 450]:
+            rssi = max(-90, min(-52, int(-52 - (dist_cm / 100.0) * 2.3)))
+            if dist_cm <= 1000 and not welcome_shown:
+                welcome_shown = True
+                print("[JOURNEY] >>> Owner within 10m! Welcome zone notification triggered <<<")
+            self.send_uwb_auth(dist_cm=dist_cm, rssi_dbm=rssi, auth_flag=1, zone=UWB_ZONE_APPROACH)
+            time.sleep(0.45)
+
+        # 2. Randomly visit Trunk first (50%) or go straight to Driver door
+        if random.choice([True, False]):
+            print("[JOURNEY] Owner walks to TRUNK first to load luggage...")
+            for dist_cm, rssi in [(240, -64), (120, -58)]:
+                self.send_uwb_auth(dist_cm=dist_cm, rssi_dbm=rssi, auth_flag=1, zone=UWB_ZONE_TRUNK)
+                time.sleep(0.55)
+            time.sleep(0.8)
+
+        # 3. Arrive at Driver door (1.0m) -> QNX issues 3s token -> Auto UNLOCK
+        print("[JOURNEY] Owner arrives at DRIVER door (1.0m) -> requesting UWB auth & UNLOCK...")
+        self.send_uwb_auth(dist_cm=100, rssi_dbm=-55, auth_flag=1, zone=UWB_ZONE_DRIVER)
+        time.sleep(0.35)
+        self.send_door_cmd(DOOR_CMD_UNLOCK)
+        time.sleep(1.2)
+
+        # 4. Enter vehicle, auto-lock doors, start engine & smoothly accelerate to 60 km/h
+        print("[JOURNEY] Owner enters vehicle -> auto LOCK -> Start Engine & Driving...")
+        self.send_door_cmd(DOOR_CMD_LOCK)
+        time.sleep(0.4)
+        for spd, rpm in [(18.0, 1400), (38.0, 1800), (60.0, 2200)]:
+            with self.lock:
+                self.driving = True
+                self.gear = GEAR_D
+                self.brake = 0
+                self.speed_kmh = spd
+                self.rpm = rpm
+            print(f"[JOURNEY] Accelerating: {spd:.0f} km/h, Gear D, {rpm} RPM")
+            time.sleep(0.6)
+        print("[JOURNEY] === Now cruising at 60 km/h (ready for attack / self-healing tests) ===\n")
 
     def send_door_cmd(self, cmd: int) -> None:
         seq = self.next_door_seq()
@@ -194,13 +250,14 @@ class VehicleSim:
 
 def print_menu() -> None:
     print("\n================ PCAN Vehicle ECU Simulator v2.0 ================")
+    print("  [a] Owner Approach (15m -> <10m Welcome -> [Trunk] -> 1m Unlock -> Drive)")
     print("  [1] Normal Driving (60 km/h, Gear D)")
     print("  [2] Park Vehicle   (0 km/h, Gear P)")
-    print("  [3] Send Valid UWB Auth   (0x210: 120cm, -55dBm, flag=1 -> 3s token)")
+    print("  [3] Send Valid UWB Auth   (0x210: 1.0m, -55dBm, flag=1 -> 3s token)")
     print("  [4] Send Door UNLOCK      (0x200 -> needs Park + Fresh + UWB token)")
     print("  [5] Send Door LOCK        (0x200 -> always ALLOW)")
     print("  [6] ATTACK: Replay 0x200  (expect DENY REASON_DUP_SEQ)")
-    print("  [7] ATTACK: UWB Relay     (0x210: 120cm, -95dBm -> RSSI_MISMATCH)")
+    print("  [7] ATTACK: Relay Attack  (0x210: 1.0m, -95dBm -> RSSI_MISMATCH)")
     print("  [8] ATTACK: Speed Spoof   (210.0 km/h sudden jump)")
     print("  [9] ATTACK: Unknown ID    (0x666 -> silent drop)")
     print("  [0] ATTACK: Per-ID Flood  (0x101 >25/s + 0x200 >10/s)")
@@ -231,12 +288,14 @@ def main() -> int:
     try:
         while True:
             cmd = input("Select action > ").strip().lower()
-            if cmd == "1":
+            if cmd == "a":
+                sim.owner_approach_and_drive()
+            elif cmd == "1":
                 sim.set_driving()
             elif cmd == "2":
                 sim.set_parked()
             elif cmd == "3":
-                sim.send_uwb_auth(dist_cm=120, rssi_dbm=-55, auth_flag=1)
+                sim.send_uwb_auth(dist_cm=100, rssi_dbm=-55, auth_flag=1)
             elif cmd == "4":
                 sim.send_door_cmd(DOOR_CMD_UNLOCK)
             elif cmd == "5":
@@ -244,7 +303,7 @@ def main() -> int:
             elif cmd == "6":
                 sim.replay_last_door_cmd()
             elif cmd == "7":
-                sim.send_uwb_auth(dist_cm=120, rssi_dbm=-95, auth_flag=1)
+                sim.send_uwb_auth(dist_cm=100, rssi_dbm=-95, auth_flag=1)
             elif cmd == "8":
                 sim.inject_speed_spoof()
             elif cmd == "9":

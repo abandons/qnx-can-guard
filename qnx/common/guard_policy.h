@@ -22,6 +22,7 @@
 #define DOOR_UNLOCK_MAX_SPD_X10 50u            /* 5.0 km/h */
 #define RPM_MAX_VALID           8000u
 
+#define UWB_WELCOME_DIST_CM     1000u          /* 10.0 m welcome notification threshold */
 #define UWB_MAX_DIST_CM         300u           /* 3.0 m prototype threshold */
 #define UWB_NEAR_DIST_CM        150u           /* 1.5 m RSSI cross-check range */
 #define UWB_MIN_NEAR_RSSI_DBM   (-85)          /* -85 dBm prototype threshold */
@@ -58,11 +59,14 @@ typedef struct {
     int      has_uwb_seq;
     uint8_t  last_uwb_seq;
 
-    /* v2.0 Policy: One-time UWB authorization token */
+    /* v2.0 Policy: One-time UWB authorization token & live ranging telemetry */
+    int      has_uwb;
+    int      uwb_welcome_notified;
     int      uwb_auth_valid;
     uint64_t uwb_auth_issued_ns;
     uint16_t uwb_last_dist_cm;
     int8_t   uwb_last_rssi_dbm;
+    uint8_t  uwb_last_zone;
 
     /* Last arbitration decision (for dashboard visibility) */
     uint32_t last_arb_id;

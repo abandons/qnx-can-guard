@@ -148,10 +148,14 @@ static void test_uwb_and_door_arbitration_lifecycle(void) {
     guard_policy_process_frame(&st, &uwb_noflag, SEC(10) + MS(120), &rep);
     assert(rep.tx_data[2] == DECISION_DENY && rep.tx_data[3] == REASON_UWB_AUTH_FLAG_INVALID);
 
-    /* UWB dist > 300 cm -> DIST_EXCEEDED */
-    can_frame_msg_t uwb_far = make_uwb(0x02, 350, -60, 1, 6);
+    /* UWB dist > 300 cm (e.g. 8.5m within 10m welcome zone) -> DIST_EXCEEDED + WELCOME */
+    can_frame_msg_t uwb_far = make_uwb(0x02, 850, -75, 1, 6);
     guard_policy_process_frame(&st, &uwb_far, SEC(10) + MS(130), &rep);
     assert(rep.tx_data[2] == DECISION_DENY && rep.tx_data[3] == REASON_UWB_DIST_EXCEEDED);
+    assert(st.uwb_welcome_notified == 1);
+    char snap_w[4096];
+    guard_policy_format_snapshot(&st, SEC(10) + MS(135), snap_w, sizeof(snap_w));
+    assert(strstr(snap_w, "UWB_RANGE=8.50m (-75dBm) [WELCOME]\n") != NULL);
 
     /* UWB dist <= 150 cm & rssi < -85 -> RSSI_MISMATCH */
     can_frame_msg_t uwb_relay = make_uwb(0x03, 120, -95, 1, 6);

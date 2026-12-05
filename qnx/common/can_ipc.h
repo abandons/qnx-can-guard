@@ -81,6 +81,11 @@ typedef struct {
 /* UWB response sub-command echo (0x410 B1) */
 #define UWB_RSP_SUBCMD     0x10u
 
+/* Optional UWB zone hint in 0x210 B5 (0x00 = default driver side) */
+#define UWB_ZONE_DRIVER    0x00u
+#define UWB_ZONE_TRUNK     0x01u
+#define UWB_ZONE_APPROACH  0x02u
+
 /* Arbitration decisions (0x400 / 0x410 B2) */
 #define DECISION_DENY      0x00u
 #define DECISION_ALLOW     0x01u

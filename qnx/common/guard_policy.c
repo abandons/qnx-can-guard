@@ -218,6 +218,15 @@ void guard_policy_on_drv_ready(guard_state_t *st, const drv_ready_msg_t *m,
     }
 }
 
+static const char *uwb_zone_to_str(uint8_t zone) {
+    switch (zone) {
+        case UWB_ZONE_DRIVER:   return "DRIVER";
+        case UWB_ZONE_TRUNK:    return "TRUNK";
+        case UWB_ZONE_APPROACH: return "APPROACH";
+        default:                return "UNKNOWN";
+    }
+}
+
 static void handle_uwb_auth(guard_state_t *st, const can_frame_msg_t *f,
                             uint64_t now_ns, guard_reply_t *reply) {
     char logbuf[112];
@@ -254,9 +263,22 @@ static void handle_uwb_auth(guard_state_t *st, const can_frame_msg_t *f,
     uint16_t dist_cm  = (uint16_t)(((uint16_t)f->data[1] << 8) | f->data[2]);
     int8_t   rssi_dbm = (int8_t)f->data[3];
     uint8_t  auth_flg = f->data[4];
+    uint8_t  zone     = f->data[5];
 
+    st->has_uwb           = 1;
     st->uwb_last_dist_cm  = dist_cm;
     st->uwb_last_rssi_dbm = rssi_dbm;
+    st->uwb_last_zone     = zone;
+
+    if (dist_cm > UWB_WELCOME_DIST_CM) {
+        st->uwb_welcome_notified = 0;
+    } else if (!st->uwb_welcome_notified && dist_cm > UWB_MAX_DIST_CM) {
+        st->uwb_welcome_notified = 1;
+        snprintf(logbuf, sizeof(logbuf),
+                 "WELCOME_ZONE (<10m): owner approaching %.2fm (%ddBm)",
+                 dist_cm / 100.0, (int)rssi_dbm);
+        push_event(st, now_ns, logbuf);
+    }
 
     if (auth_flg != 1u) {
         st->alert_policy_deny++;
@@ -278,7 +300,8 @@ static void handle_uwb_auth(guard_state_t *st, const can_frame_msg_t *f,
         set_tx_response(st, reply, CAN_ID_UWB_RSP, seq, UWB_RSP_SUBCMD,
                         DECISION_DENY, REASON_UWB_DIST_EXCEEDED);
         snprintf(logbuf, sizeof(logbuf),
-                 "UWB DENY(DIST_EXCEEDED): seq=0x%02X dist=%ucm (>300)", seq, dist_cm);
+                 "UWB DENY(DIST_EXCEEDED): %.2fm (>3.0m) [%s]",
+                 dist_cm / 100.0, uwb_zone_to_str(zone));
         push_event(st, now_ns, logbuf);
         reply->status = ALERT_POLICY_DENY;
         return;
@@ -291,7 +314,8 @@ static void handle_uwb_auth(guard_state_t *st, const can_frame_msg_t *f,
         set_tx_response(st, reply, CAN_ID_UWB_RSP, seq, UWB_RSP_SUBCMD,
                         DECISION_DENY, REASON_UWB_RSSI_MISMATCH);
         snprintf(logbuf, sizeof(logbuf),
-                 "UWB DENY(RSSI_MISMATCH): dist=%ucm rssi=%ddBm", dist_cm, (int)rssi_dbm);
+                 "UWB DENY(RSSI_MISMATCH): %.2fm rssi=%ddBm (Relay?)",
+                 dist_cm / 100.0, (int)rssi_dbm);
         push_event(st, now_ns, logbuf);
         reply->status = ALERT_POLICY_DENY;
         return;
@@ -304,8 +328,8 @@ static void handle_uwb_auth(guard_state_t *st, const can_frame_msg_t *f,
     set_tx_response(st, reply, CAN_ID_UWB_RSP, seq, UWB_RSP_SUBCMD,
                     DECISION_ALLOW, REASON_OK);
     snprintf(logbuf, sizeof(logbuf),
-             "UWB ALLOW: seq=0x%02X dist=%ucm rssi=%ddBm (TTL 3.0s)",
-             seq, dist_cm, (int)rssi_dbm);
+             "UWB ALLOW [%s]: %.2fm %ddBm (TTL 3.0s)",
+             uwb_zone_to_str(zone), dist_cm / 100.0, (int)rssi_dbm);
     push_event(st, now_ns, logbuf);
     mark_e2e_rx_if_pending(st, now_ns);
     reply->status = ALERT_NONE;
@@ -652,13 +676,23 @@ size_t guard_policy_format_snapshot(const guard_state_t *st, uint64_t now_ns,
         telem_str = "FRESH";
     }
 
+    char uwb_range_str[48];
+    if (st->has_uwb) {
+        const char *tag = (st->uwb_last_dist_cm <= UWB_MAX_DIST_CM)
+                              ? uwb_zone_to_str(st->uwb_last_zone)
+                              : ((st->uwb_last_dist_cm <= UWB_WELCOME_DIST_CM) ? "WELCOME" : "FAR");
+        snprintf(uwb_range_str, sizeof(uwb_range_str), "%.2fm (%ddBm) [%s]",
+                 st->uwb_last_dist_cm / 100.0, (int)st->uwb_last_rssi_dbm, tag);
+    } else {
+        snprintf(uwb_range_str, sizeof(uwb_range_str), "NONE");
+    }
+
     char uwb_str[48];
     if (st->uwb_auth_valid &&
         now_ns >= st->uwb_auth_issued_ns &&
         (now_ns - st->uwb_auth_issued_ns) <= UWB_AUTH_TTL_NS) {
         double rem_s = (double)(UWB_AUTH_TTL_NS - (now_ns - st->uwb_auth_issued_ns)) / 1e9;
-        snprintf(uwb_str, sizeof(uwb_str), "VALID(%.1fs,%ucm,%ddBm)",
-                 rem_s, st->uwb_last_dist_cm, (int)st->uwb_last_rssi_dbm);
+        snprintf(uwb_str, sizeof(uwb_str), "VALID(%.1fs)", rem_s);
     } else {
         snprintf(uwb_str, sizeof(uwb_str), "NONE");
     }
@@ -687,6 +721,7 @@ size_t guard_policy_format_snapshot(const guard_state_t *st, uint64_t now_ns,
         "RPM=%u\n"
         "BRAKE=%s\n"
         "DOOR=%s\n"
+        "UWB_RANGE=%s\n"
         "UWB_AUTH=%s\n"
         "LAST_ARB=%s\n"
         "ARB_ALLOW=%u\n"
@@ -718,6 +753,7 @@ size_t guard_policy_format_snapshot(const guard_state_t *st, uint64_t now_ns,
         st->rpm,
         st->brake ? "PRESSED" : "RELEASED",
         st->door_unlocked ? "UNLOCKED" : "LOCKED",
+        uwb_range_str,
         uwb_str,
         last_arb_str,
         st->arb_allow_count,
