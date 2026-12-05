@@ -188,6 +188,48 @@ def ui_font(size: int, bold: bool = False) -> QtGui.QFont:
     return f
 
 
+class StandbyWidget(QtWidgets.QWidget):
+    """Low-power Vehicle IVI Standby / Sleep screen before Digital Key wakes the car."""
+
+    def __init__(self, state: VehicleState, parent=None):
+        super().__init__(parent)
+        self.state = state
+        self.setMinimumHeight(290)
+
+    def paintEvent(self, _event):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(qt_antialias())
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QtGui.QColor("#050811"))
+
+        # Subtle breathing standby ring
+        pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 2.2)
+        cx, cy = w * 0.5, h * 0.44
+        r = 56 + pulse * 6
+        alpha = int(50 + pulse * 90)
+        p.setPen(QtGui.QPen(QtGui.QColor(56, 189, 248, alpha), 2.0))
+        p.setBrush(QtGui.QColor(15, 23, 42, 160))
+        p.drawEllipse(QtCore.QPointF(cx, cy), r, r)
+
+        # Minimal power / lock emblem text
+        p.setPen(QtGui.QColor(56, 189, 248, int(150 + pulse * 90)))
+        p.setFont(ui_font(15, bold=True))
+        p.drawText(QtCore.QRectF(cx - 80, cy - 16, 160, 32), qt_align_center(), "STANDBY")
+
+        p.setPen(QtGui.QColor("#E2E8F0"))
+        p.setFont(ui_font(14, bold=True))
+        p.drawText(QtCore.QRectF(0, cy + 72, w, 28), qt_align_center(), "VEHICLE IVI STANDBY — DOOR LOCKED")
+
+        p.setPen(QtGui.QColor("#64748B"))
+        p.setFont(ui_font(11))
+        p.drawText(
+            QtCore.QRectF(0, cy + 102, w, 24),
+            qt_align_center(),
+            "QNX-CAN-Guard Monitoring Bus · Waiting for Owner UWB Digital Key...",
+        )
+        p.end()
+
+
 class ApproachRadarWidget(QtWidgets.QWidget):
     """Top-down vehicle + 15m/10m/3m UWB proximity radar view (Parked mode)."""
 
@@ -404,10 +446,12 @@ class IviWindow(QtWidgets.QMainWindow):
         hdr.addWidget(self.src_lbl)
         layout.addLayout(hdr)
 
-        # Stacked views: 0 = Parked Approach Radar, 1 = Driving Instrument Cluster
+        # Stacked views: 0 = Standby, 1 = Parked Approach Radar, 2 = Driving Cluster
         self.stack = QtWidgets.QStackedWidget()
+        self.standby_view = StandbyWidget(state)
         self.approach_view = ApproachRadarWidget(state)
         self.driving_view = DrivingClusterWidget(state)
+        self.stack.addWidget(self.standby_view)
         self.stack.addWidget(self.approach_view)
         self.stack.addWidget(self.driving_view)
         layout.addWidget(self.stack, 1)
@@ -428,6 +472,7 @@ class IviWindow(QtWidgets.QMainWindow):
         now = time.monotonic()
         with self.state.lock:
             is_driving = (self.state.gear != 0) or (self.state.speed_kmh > 0.5)
+            has_uwb = self.state.has_uwb
             if self.state.banner_expire > 0 and now > self.state.banner_expire:
                 self.state.banner_level = "OK"
                 self.state.banner_text = "QNX-CAN-GUARD v2.0 — SYSTEM PROTECTED"
@@ -436,11 +481,14 @@ class IviWindow(QtWidgets.QMainWindow):
             text = self.state.banner_text
 
         if is_driving:
-            self.stack.setCurrentIndex(1)
+            self.stack.setCurrentIndex(2)
             self.mode_lbl.setText("MODE: DIGITAL INSTRUMENT CLUSTER (DRIVING)")
+        elif has_uwb:
+            self.stack.setCurrentIndex(1)
+            self.mode_lbl.setText("MODE: DIGITAL KEY APPROACH (AWAKE)")
         else:
             self.stack.setCurrentIndex(0)
-            self.mode_lbl.setText("MODE: DIGITAL KEY APPROACH (PARKED)")
+            self.mode_lbl.setText("MODE: IVI STANDBY (SLEEP)")
 
         colors = {
             "OK":     ("#064E3B", "#22C55E", "#ECFDF5"),
@@ -484,9 +532,17 @@ def can_listener_thread(state: VehicleState, channel: str, stop_ev: threading.Ev
 def mock_demo_thread(state: VehicleState, stop_ev: threading.Event):
     """Offline visual preview loop matching the exact v2.0 demo story."""
     while not stop_ev.is_set():
-        # 1. Parked + Relay attack
+        # 0. Standby (Sleep) for 2.5s before any UWB / test starts
+        with state.lock:
+            state.has_uwb = False
+            state.welcome_light = False
+            state.door_unlocked = False
+            state.uwb_token_expire = 0.0
         state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", 0, 0))
         state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", 0, 1))
+        if stop_ev.wait(2.5): break
+
+        # 1. Wake up on Relay Attack -> blocked by QNX
         state.process_can(CAN_ID_UWB_AUTH, struct.pack(">BHbBB", 1, 100, -95, 1, 0))
         state.process_can(CAN_ID_UWB_RSP, bytes([1, 0x10, 0, 0x07]))
         if stop_ev.wait(3.0): break
