@@ -1,0 +1,187 @@
+# Codelab: Build a Self-Healing CAN Safety Guard on Raspberry Pi 4B with QNX OS 8.0
+
+> [English](CODELAB_RPI4_QNX8.md) | [繁體中文對照版](CODELAB_RPI4_QNX8.zh-TW.md)
+>
+> **Level**: Intermediate Embedded / Automotive Software
+> **Estimated Time**: 60–90 minutes
+> **What You Will Learn**:
+> 1. Install QNX SDP 8.0 & flash the Raspberry Pi 4B Quick Start Image on Linux.
+> 2. Dynamically load a QNX user-space USB serial driver (`devc-serusb`) **without rebuilding the kernel**.
+> 3. Wire and verify a real 500 kbps physical CAN bus (`PCAN-USB FD` ↔ `MKS CANable V2.0 Pro S`).
+> 4. Design a fault-isolated QNX microkernel app using **Resource Manager (`/dev/can_guard`)**, **native `MsgSend()` IPC**, and **~1 ms process self-healing**.
+
+---
+
+## 1. Hardware & Host Requirements
+
+- **Target Board**: Raspberry Pi 4 Model B + microSD card (≥ 32 GB) + 5V/3A power supply
+- **Target CAN Adapter**: MKS CANable V2.0 Pro S (SLCAN / USB CDC-ACM firmware, `VID:PID = 0x16d0:0x117e`)
+- **Host Machine**: x86_64 Linux (tested on Linux Mint 22.3 / Ubuntu 24.04) with `QNX SDP 8.0`
+- **Host CAN Adapter**: PCAN-USB FD (or any Linux SocketCAN adapter)
+- **Physical Bus**: Twisted pair (`CAN_H`, `CAN_L`) + `GND` + **120 Ω termination enabled at both ends**
+
+![Physical CAN Bus Hardware Bench](assets/hardware-setup-pcan-canable-rpi4.jpg)
+
+| Signal | PCAN DB9 Pin | MKS CANable Terminal |
+| :--- | :---: | :---: |
+| **CAN_H** | Pin 7 | `CANH` |
+| **CAN_L** | Pin 2 | `CANL` |
+| **GND** | Pin 3 | `GND` |
+
+---
+
+## 2. Install QNX SDP 8.0 & Flash Raspberry Pi 4B
+
+1. Sign in to [myQNX](https://www.qnx.com/) and ensure your **QNX SDP 8.0 Non-Commercial** license is accepted/deployed.
+2. Install **QNX Software Center (QSC)** on your x86_64 Linux host, then install:
+   - `QNX Software Development Platform 8.0` (`com.qnx.qnx800`)
+   - `Quick Start Target Image for Raspberry Pi 4` (`com.qnx.qnx800.quickstart.rpi4`)
+3. Flash the extracted `.img` to your microSD card with Raspberry Pi Imager (**Use Custom**, do *not* apply Linux OS customisation) or `dd`.
+
+> **Pitfall #1 — `zsh` vs `bash` for `qnxsdp-env.sh`**:
+> QNX's environment script relies on Bash semantics. If your default shell is `zsh`, wrap build commands in `bash -c 'source .../qnxsdp-env.sh && ...'`.
+
+---
+
+## 3. Boot QNX 8.0 & Enable Networking
+
+Boot the Pi 4B and verify SSH access (`qnxuser@<PI4_IP>`).
+
+> **Pitfall #2 — Where QNX 8.0 Actually Reads `wpa_supplicant.conf`**:
+> On the RPi 4 Quick Start Image, `wpa_supplicant` reads `/data/var/etc/settings/wpa_supplicant.conf` (not `/boot/wpa_supplicant.conf`).
+> You can confirm this live via `sudo pidin ar | grep wpa`. After copying your Wi-Fi config to `/data/var/etc/settings/wpa_supplicant.conf` and rebooting (`sudo shutdown`), `ifconfig bcm0` will show `status: associated`.
+
+---
+
+## 4. Load `devc-serusb` in User Space (No Kernel Rebuild!)
+
+Plug the MKS CANable V2.0 Pro S into the Pi 4B USB port and check:
+
+```sh
+usb | grep -iE "CANable|16d0|117e"
+ls -l /dev/ser*
+```
+
+> **Pitfall #3 — `devc-serusb` Is Not Bundled in the Quick Start Image**:
+> The QNX USB stack detects `0x16d0:0x117e`, but `/dev/serusb1` does not appear because `devc-serusb` is omitted from the minimal Quick Start Image.
+> **The QNX Microkernel Advantage**: Unlike Linux where you might rebuild a kernel module, on QNX `devc-serusb` is just a regular user-space binary! Copy it directly from your Linux host's SDP 8.0 target tree:
+
+On your Linux host:
+
+```bash
+scp /share/develop/dev-tools/qnx800/target/qnx/aarch64le/sbin/devc-serusb qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
+```
+
+On Raspberry Pi 4B (QNX 8.0), start the driver targeting the CANable `VID:PID` with the CDC-ACM module:
+
+```sh
+sudo ~/qnx-can-guard/bin/devc-serusb -d vid=0x16d0,did=0x117e,module=cdcm -e -F -S
+ls -l /dev/serusb*
+```
+
+You should immediately see `crw-rw-rw- ... /dev/serusb1`.
+
+---
+
+## 5. Verify Physical 500 kbps CAN Communication
+
+1. **On Raspberry Pi 4B (QNX 8.0)** — put `/dev/serusb1` in raw mode, open SLCAN at 500 kbps (`S6`), and listen:
+
+```sh
+stty +raw -echo < /dev/serusb1 && printf 'C\rS6\rO\r' > /dev/serusb1 && cat /dev/serusb1
+```
+
+2. **On Linux Host** — bring up SocketCAN `can0` at 500 kbps and send a test frame:
+
+```bash
+sudo ip link set can0 type can bitrate 500000 && sudo ip link set up can0
+cansend can0 123#1122334455667788
+```
+
+3. **Expected Output on QNX**:
+
+```text
+t12381122334455667788
+```
+
+Press `Ctrl+C` on QNX once verified.
+
+---
+
+## 6. Build & Deploy QNX-CAN-Guard
+
+### Cross-Compile on Linux Host
+
+```bash
+git clone https://github.com/abandons/qnx-can-guard.git
+cd qnx-can-guard
+bash -c 'source /share/develop/dev-tools/qnx800/qnxsdp-env.sh && make -C qnx'
+```
+
+Verify that all 4 binaries are `ARM aarch64` QNX executables (`interpreter /usr/lib/ldqnx-64.so.2`), then copy them to Pi 4B:
+
+```bash
+scp qnx/build/* qnx/run_guard.sh qnxuser@<PI4_IP>:~/qnx-can-guard/bin/
+```
+
+### How the QNX-Specific Architecture Works
+
+| Process | Role | QNX Technology Used |
+| :--- | :--- | :--- |
+| `can_guard_resmgr` | Safety rules engine & state store | **Resource Manager** (`resmgr_attach` → `/dev/can_guard`, `message_attach`) |
+| `can_rx_drv` | SLCAN `/dev/serusb1` reader & parser | **Native IPC** (`MsgSend` directly over `open("/dev/can_guard")`) |
+| `ha_supervisor` | Fault detection & ~1 ms auto-respawn | **Real-Time Priority** (`sched_setscheduler`) + `posix_spawn` + `CLOCK_MONOTONIC` |
+| `guard_cli` | Real-time ANSI telemetry dashboard | Standard POSIX `open()` / `read()` on `/dev/can_guard` |
+
+> **Pitfall #4 — `RESMGR_OCB_T` and Stack Buffers in `io_read()`**:
+> Always cast `RESMGR_OCB_T *` to `iofunc_ocb_t *` (or define `RESMGR_OCB_T` before including `<sys/iofunc.h>`), and reply with `MsgReply()` + `return _RESMGR_NOREPLY;` (or a persistent buffer) rather than pointing `SETIOV` at a stack-local buffer.
+
+---
+
+## 7. Run Live Intrusion Detection & Self-Healing Tests
+
+1. **Terminal 1 (Pi 4B QNX)** — launch Resource Manager + Supervisor + Driver:
+
+```sh
+~/qnx-can-guard/bin/run_guard.sh /dev/serusb1
+```
+
+2. **Terminal 2 (Pi 4B QNX)** — launch Live Dashboard:
+
+```sh
+~/qnx-can-guard/bin/guard_cli
+```
+
+3. **Terminal 3 (Linux Host)** — start the ECU Simulator:
+
+```bash
+python3 host/pc_ecu_sim.py
+```
+
+4. **Test All 4 Safety Rules** in `pc_ecu_sim.py`:
+   - Press **`3`** (Door UNLOCK while driving 60 km/h in D) → `SAFE_LOCK` (blocked)
+   - Press **`5`** (Speed spoof jump to 210 km/h) → `SPOOF_ALERT` (dashboard speed unaffected)
+   - Press **`6`** (Unauthorized ID `0x666`) → `UNKNOWN_ID` (blocked)
+   - Press **`7`** (80-frame Flood burst) → `FLOOD_ALERT` (> 50 msg/s), auto-returns to `NORMAL` after 5 quiet seconds
+
+5. **Test Microkernel Self-Healing** (Terminal 4 on Pi 4B QNX):
+
+```sh
+sudo slay -9 can_rx_drv
+```
+
+### Measured Real-Hardware Results (Raspberry Pi 4B, QNX OS 8.0)
+
+| Test Case | Measured Result |
+| :--- | :--- |
+| Normal CAN Throughput | Steady `20 msg/s` at 500 kbps (`4,000+` frames, zero drops) |
+| Unsafe Unlock / Speed Spoof / Unknown ID / Flood | `4 / 4` detected and blocked in real time |
+| `slay -9 can_rx_drv` Recovery #1 | **`1.08 ms`** (new PID spawned, zero state loss) |
+| `slay -9 can_rx_drv` Recovery #2 | **`1.17 ms`** (deterministic millisecond recovery) |
+
+---
+
+## Next Steps
+
+- Check out the [3-Minute Demo Script](DEMO_SCRIPT.md) for reproducing the full presentation flow.
+- Explore `qnx/can_guard_resmgr/main.c` to add custom DBC-based vehicle signals or GPIO LED hardware indicators.
