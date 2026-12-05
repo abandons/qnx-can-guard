@@ -558,34 +558,49 @@ def mock_demo_thread(state: VehicleState, stop_ev: threading.Event):
         state.process_can(CAN_ID_DOOR_RSP, bytes([1, 1, 1, 0x00]))
         if stop_ev.wait(2.2): break
 
-        # 3. Lock + Start Engine & Smooth Acceleration 0 -> 64 -> 60 km/h
+        # 3. Lock + Start Engine & Realistic AT Gear-Shift Acceleration (1st -> 2nd -> 3rd)
         state.process_can(CAN_ID_DOOR_RSP, bytes([2, 0, 1, 0x00]))
-        for step in range(1, 17):
-            spd_kmh = min(64.0, step * 4.2)
-            rpm = int(900 + spd_kmh * 26)
-            state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", int(spd_kmh * 10), 3))
-            state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", rpm, 0))
-            if stop_ev.wait(0.15): return
+        def calc_at_rpm(s: float, accel: bool) -> int:
+            if s <= 0.5:
+                return 780
+            if s < 20.0:
+                r = 1150 + (s / 20.0) * 1850
+            elif s < 42.0:
+                r = 1650 + ((s - 20.0) / 22.0) * 1350
+            elif s < 68.0:
+                r = 1800 + ((s - 42.0) / 26.0) * 950
+            else:
+                r = 2050 + ((s - 68.0) / 50.0) * 1200
+            return int(r + (220 if accel else -80))
 
-        # Gentle highway cruise fluctuation + Driving attacks blocked
-        for tick in range(18):
-            spd_kmh = 60.0 + math.sin(tick * 0.5) * 3.5
-            rpm = int(2200 + math.sin(tick * 0.5) * 180)
+        for step in range(1, 22):
+            spd_kmh = min(66.0, step * 3.2)
+            rpm = calc_at_rpm(spd_kmh, accel=True)
             state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", int(spd_kmh * 10), 3))
             state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", rpm, 0))
-            if tick == 4:
+            if stop_ev.wait(0.14): return
+
+        # Natural highway cruise (gentle throttle up/down + speed follows) & attacks blocked
+        for tick in range(26):
+            phase = tick * 0.32
+            spd_kmh = 58.0 + math.sin(phase) * 7.5 + math.sin(phase * 0.45) * 3.0
+            accel = math.cos(phase) > 0.05
+            rpm = calc_at_rpm(spd_kmh, accel=accel) + int(math.sin(tick * 1.1) * 45)
+            state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", int(spd_kmh * 10), 3))
+            state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", rpm, 0))
+            if tick == 6:
                 state.process_can(CAN_ID_DOOR_RSP, bytes([3, 1, 0, 0x04]))
-            elif tick == 11:
+            elif tick == 16:
                 state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", 2100, 3))
-            if stop_ev.wait(0.35): return
+            if stop_ev.wait(0.25): return
 
-        # Smooth deceleration back to Park
-        for spd_kmh in [45.0, 28.0, 12.0, 0.0]:
+        # Smooth coast & brake deceleration back to idle / Park
+        for spd_kmh in [52.0, 44.0, 36.0, 27.0, 18.0, 10.0, 4.0, 0.0]:
             gear = 0 if spd_kmh == 0.0 else 3
-            rpm = 800 if spd_kmh == 0.0 else int(900 + spd_kmh * 22)
+            rpm = 780 if spd_kmh == 0.0 else calc_at_rpm(spd_kmh, accel=False)
             state.process_can(CAN_ID_SPEED_GEAR, struct.pack(">HB", int(spd_kmh * 10), gear))
             state.process_can(CAN_ID_RPM_BRAKE, struct.pack(">HB", rpm, 1))
-            if stop_ev.wait(0.35): return
+            if stop_ev.wait(0.22): return
 
 
 def main() -> int:

@@ -5,6 +5,7 @@ Runs on Linux host with PCAN-USB FD (SocketCAN can0, 500 kbps).
 """
 
 import argparse
+import math
 import random
 import struct
 import sys
@@ -79,20 +80,40 @@ class VehicleSim:
             self.uwb_seq = (self.uwb_seq + 1) & 0xFF
             return self.uwb_seq
 
+    def _realistic_rpm(self, speed_kmh: float, accel: bool = False) -> int:
+        """Simulate a realistic automatic transmission gear-shift RPM curve."""
+        if speed_kmh <= 0.5:
+            return 780
+        # Virtual AT gear ratios: 1st (0-20), 2nd (20-42), 3rd (42-68), 4th (>68)
+        if speed_kmh < 20.0:
+            rpm = 1150 + (speed_kmh / 20.0) * 1850
+        elif speed_kmh < 42.0:
+            rpm = 1650 + ((speed_kmh - 20.0) / 22.0) * 1350
+        elif speed_kmh < 68.0:
+            rpm = 1800 + ((speed_kmh - 42.0) / 26.0) * 950
+        else:
+            rpm = 2050 + ((speed_kmh - 68.0) / 50.0) * 1200
+        if accel:
+            rpm += 220
+        return max(750, min(7500, int(round(rpm))))
+
     def tx_loop(self) -> None:
         tick = 0
         while self.running:
             with self.lock:
                 enabled = self.telemetry_enabled
                 if self.driving:
-                    speed = self.speed_kmh + (1.5 if (tick % 10) < 5 else -1.5)
-                    speed = max(0.0, speed)
-                    rpm = self.rpm + (40 if (tick % 6) < 3 else -40)
+                    # Smooth natural highway speed wave (54..66 km/h) + synced RPM
+                    phase = tick * 0.14
+                    wave = math.sin(phase) * 5.0 + math.sin(phase * 0.43) * 2.5
+                    speed = max(0.0, self.speed_kmh + wave)
+                    accel = math.cos(phase) > 0.1
+                    rpm = self._realistic_rpm(speed, accel=accel) + int(math.sin(tick * 0.9) * 35)
                     gear = self.gear
                     brake = self.brake
                 else:
                     speed = 0.0
-                    rpm = 800
+                    rpm = 780 + (15 if (tick % 8) < 4 else -15)
                     gear = GEAR_P
                     brake = 1
 
@@ -196,20 +217,19 @@ class VehicleSim:
         self.send_door_cmd(DOOR_CMD_UNLOCK)
         time.sleep(1.2)
 
-        # 4. Enter vehicle, auto-lock doors, start engine & smoothly accelerate to 60 km/h
+        # 4. Enter vehicle, auto-lock doors, start engine & smooth AT acceleration
         print("[JOURNEY] Owner enters vehicle -> auto LOCK -> Start Engine & Driving...")
         self.send_door_cmd(DOOR_CMD_LOCK)
         time.sleep(0.4)
-        for spd, rpm in [(18.0, 1400), (38.0, 1800), (60.0, 2200)]:
+        for spd in [8.0, 16.0, 24.0, 34.0, 44.0, 52.0, 60.0]:
             with self.lock:
                 self.driving = True
                 self.gear = GEAR_D
                 self.brake = 0
                 self.speed_kmh = spd
-                self.rpm = rpm
-            print(f"[JOURNEY] Accelerating: {spd:.0f} km/h, Gear D, {rpm} RPM")
-            time.sleep(0.6)
-        print("[JOURNEY] === Now cruising at 60 km/h (ready for attack / self-healing tests) ===\n")
+                self.rpm = self._realistic_rpm(spd, accel=True)
+            time.sleep(0.32)
+        print("[JOURNEY] === Now cruising at ~60 km/h (ready for attack / self-healing tests) ===\n")
 
     def run_deterministic_demo(self) -> None:
         """
@@ -243,15 +263,15 @@ class VehicleSim:
         print("[AUTO-DEMO] Owner inside -> Auto LOCK -> Start Engine & Accelerate to 60 km/h...")
         self.send_door_cmd(DOOR_CMD_LOCK)
         time.sleep(0.5)
-        for spd, rpm in [(18.0, 1400), (38.0, 1800), (60.0, 2200)]:
+        for spd in [8.0, 16.0, 24.0, 34.0, 44.0, 52.0, 60.0]:
             with self.lock:
                 self.driving = True
                 self.gear = GEAR_D
                 self.brake = 0
                 self.speed_kmh = spd
-                self.rpm = rpm
-            time.sleep(0.6)
-        time.sleep(1.5)
+                self.rpm = self._realistic_rpm(spd, accel=True)
+            time.sleep(0.32)
+        time.sleep(1.2)
 
         # Phase 3: Driving Attacks (Unsafe Unlock, Replay, Speed Spoof, Unknown ID, Flood)
         print("\n[AUTO-DEMO 3/4] Driving at 60 km/h -> Injecting Safety & Security Attacks...")
