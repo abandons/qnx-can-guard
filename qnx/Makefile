@@ -31,6 +31,7 @@ $(BUILD)/guard_cli: guard_cli/main.c common/can_ipc.h
 
 test: $(BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) -o $(BUILD)/test_guard_policy ../tests/test_guard_policy.c common/guard_policy.c
+	$(HOST_CC) $(HOST_CFLAGS) -o $(BUILD)/guard_cli_host guard_cli/main.c
 	./$(BUILD)/test_guard_policy
 
 clean:

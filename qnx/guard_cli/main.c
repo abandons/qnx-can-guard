@@ -10,6 +10,7 @@
 
 #define C_RESET  "\033[0m"
 #define C_BOLD   "\033[1m"
+#define C_DIM    "\033[2m"
 #define C_RED    "\033[1;31m"
 #define C_GREEN  "\033[1;32m"
 #define C_YELLOW "\033[1;33m"
@@ -41,7 +42,38 @@ static const char *find_val(const char *buf, const char *key, char *out, size_t 
     return out;
 }
 
-static void render_dashboard(const char *buf) {
+static const char *event_line_color(const char *line) {
+    if (strstr(line, "SELF-HEAL") != NULL) return C_CYAN;
+    if (strstr(line, "FLOOD") != NULL || strstr(line, "BLOCKED") != NULL) return C_RED;
+    if (strstr(line, "DENY") != NULL) return C_YELLOW;
+    if (strstr(line, "ALLOW") != NULL) return C_GREEN;
+    return C_RESET;
+}
+
+static void render_events(const char *buf) {
+    const char *ev = strstr(buf, "EVENTS_BEGIN\n");
+    if (!ev) return;
+    ev += strlen("EVENTS_BEGIN\n");
+    const char *end = strstr(ev, "EVENTS_END");
+    if (!end) return;
+
+    const char *p = ev;
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p));
+        size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        if (len > 0) {
+            char line[160];
+            if (len >= sizeof(line)) len = sizeof(line) - 1;
+            memcpy(line, p, len);
+            line[len] = '\0';
+            printf(" %s%s" C_RESET "\n", event_line_color(line), line);
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+}
+
+static void render_dashboard(const char *buf, int clear_screen) {
     char status[32], uptime[32], telem[16], speed[32], gear[16], rpm[32], brake[16], door[16];
     char uwb_auth[48], last_arb[64], arb_allow[16], arb_deny[16];
     char total[32], valid[32], rate[32], alerts[32];
@@ -80,10 +112,18 @@ static void render_dashboard(const char *buf) {
     find_val(buf, "LAST_READY_MS", rdy_ms, sizeof(rdy_ms));
     find_val(buf, "LAST_E2E_RX_MS", e2e_ms, sizeof(e2e_ms));
 
-    const char *st_color = (strcmp(status, "NORMAL") == 0) ? C_GREEN : C_RED;
-    const char *tm_color = (strcmp(telem, "FRESH") == 0) ? C_GREEN : C_YELLOW;
+    const char *st_color    = (strcmp(status, "NORMAL") == 0) ? C_GREEN : C_RED;
+    const char *tm_color    = (strcmp(telem, "FRESH") == 0) ? C_GREEN : C_YELLOW;
+    const char *door_color  = (strcmp(door, "UNLOCKED") == 0) ? C_CYAN : C_GREEN;
+    const char *uwb_color   = (strncmp(uwb_auth, "VALID", 5) == 0) ? C_GREEN : C_DIM;
+    const char *arb_color   = (strstr(last_arb, "ALLOW") != NULL) ? C_GREEN
+                              : (strstr(last_arb, "DENY") != NULL) ? C_RED : C_DIM;
+    const char *fault_color = (strcmp(fault, "NONE") == 0) ? C_GREEN
+                              : (strcmp(fault, "HANG") == 0) ? C_YELLOW : C_RED;
 
-    printf("\033[H\033[J");
+    if (clear_screen) {
+        printf("\033[H\033[J");
+    }
     printf(C_CYAN C_BOLD
            "========================================================================\n"
            "  QNX 8.0 Self-Healing Vehicle CAN Safety Guard v2.0 (/dev/can_guard)\n"
@@ -95,8 +135,11 @@ static void render_dashboard(const char *buf) {
     printf(C_BOLD " [Vehicle Telemetry & Policy Arbitration]\n" C_RESET);
     printf("   Speed : %6s km/h | Gear : %-3s | RPM : %5s | Brake : %-8s\n",
            speed, gear, rpm, brake);
-    printf("   Door  : %-10s  | UWB Token : %s\n", door, uwb_auth);
-    printf("   Arb   : ALLOW=%-4s DENY=%-4s | Last: %s\n", arb_allow, arb_deny, last_arb);
+    printf("   Door  : %s%-10s" C_RESET "  | UWB Token : %s%s" C_RESET "\n",
+           door_color, door, uwb_color, uwb_auth);
+    printf("   Arb   : " C_GREEN "ALLOW=%-4s" C_RESET " " C_RED "DENY=%-4s" C_RESET
+           " | Last: %s%s" C_RESET "\n",
+           arb_allow, arb_deny, arb_color, last_arb);
     printf("------------------------------------------------------------------------\n");
     printf(C_BOLD " [Security & CAN Bus Stats]\n" C_RESET);
     printf("   Frames : Total=%-7s Valid=%-7s Rate=%s msg/s\n", total, valid, rate);
@@ -105,27 +148,67 @@ static void render_dashboard(const char *buf) {
            alerts, a_unk, a_door, a_spoof, a_flood, a_pol);
     printf("------------------------------------------------------------------------\n");
     printf(C_BOLD " [Microkernel Self-Healing (ha_supervisor: Crash + 600ms Hang)]\n" C_RESET);
-    printf("   Restarts : %-3s (Crash:%s Hang:%s) | Active PID : %-8s | Last : %s\n",
-           restarts, crashes, hangs, drv_pid, fault);
+    printf("   Restarts : %-3s (Crash:%s Hang:%s) | Active PID : %-8s | Last : %s%s" C_RESET "\n",
+           restarts, crashes, hangs, drv_pid, fault_color, fault);
     printf("   Latency  : Detect=%sms | Spawn=%sms | Ready=%sms | E2E_RX=%sms\n",
            det_ms, spw_ms, rdy_ms, e2e_ms);
     printf("------------------------------------------------------------------------\n");
     printf(C_BOLD " [Recent Security & HA Events]\n" C_RESET);
-
-    const char *ev = strstr(buf, "EVENTS_BEGIN\n");
-    if (ev) {
-        ev += strlen("EVENTS_BEGIN\n");
-        const char *end = strstr(ev, "EVENTS_END");
-        if (end) {
-            fwrite(ev, 1, (size_t)(end - ev), stdout);
-        }
-    }
+    render_events(buf);
     printf("========================================================================\n");
     printf(" Press Ctrl+C to exit dashboard (resource manager keeps running).\n");
     fflush(stdout);
 }
 
-int main(void) {
+static void run_demo_preview(void) {
+    const char *sample =
+        "STATUS=NORMAL\n"
+        "UPTIME_S=42.3\n"
+        "TELEMETRY=FRESH\n"
+        "SPEED_KMH=0.0\n"
+        "GEAR=P\n"
+        "RPM=800\n"
+        "BRAKE=PRESSED\n"
+        "DOOR=UNLOCKED\n"
+        "UWB_AUTH=VALID(2.4s,120cm,-55dBm)\n"
+        "LAST_ARB=0x400 seq=05 ALLOW(OK)\n"
+        "ARB_ALLOW=3\n"
+        "ARB_DENY=5\n"
+        "TOTAL_FRAMES=846\n"
+        "VALID_FRAMES=841\n"
+        "MSG_RATE_1S=20\n"
+        "ALERTS_TOTAL=5\n"
+        "ALERT_UNKNOWN_ID=1\n"
+        "ALERT_UNSAFE_UNLOCK=1\n"
+        "ALERT_SPEED_SPOOF=1\n"
+        "ALERT_FLOOD_DOS=0\n"
+        "ALERT_POLICY_DENY=2\n"
+        "DRV_RESTARTS=2\n"
+        "DRV_CRASHES=1\n"
+        "DRV_HANGS=1\n"
+        "DRV_PID=532510\n"
+        "LAST_FAULT=HANG\n"
+        "LAST_DETECT_MS=608.40\n"
+        "LAST_SPAWN_MS=1.18\n"
+        "LAST_READY_MS=64.20\n"
+        "LAST_E2E_RX_MS=105.10\n"
+        "EVENTS_BEGIN\n"
+        "[  35.10s] UWB DENY(RSSI_MISMATCH): dist=120cm rssi=-95dBm\n"
+        "[  37.40s] UWB ALLOW: seq=0x04 dist=120cm rssi=-55dBm (TTL 3.0s)\n"
+        "[  38.05s] DOOR UNLOCK ALLOW: seq=0x05 (Park + UWB token consumed)\n"
+        "[  39.00s] BLOCKED SPOOF: jump 58.5 -> 210.0 km/h\n"
+        "[  40.20s] SELF-HEAL(HANG): respawn #2 pid=532510 detect=608.4ms spawn=1.18ms\n"
+        "[  40.31s] SELF-HEAL E2E: spawn=1.18ms ready=64.20ms e2e_rx=105.10ms\n"
+        "EVENTS_END\n";
+    render_dashboard(sample, 0);
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--demo-preview") == 0) {
+        run_demo_preview();
+        return EXIT_SUCCESS;
+    }
+
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 
@@ -145,7 +228,7 @@ int main(void) {
 
         if (n > 0) {
             buf[n] = '\0';
-            render_dashboard(buf);
+            render_dashboard(buf, 1);
         }
 
         usleep(200000); /* 5 Hz refresh */
