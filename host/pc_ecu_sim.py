@@ -211,6 +211,73 @@ class VehicleSim:
             time.sleep(0.6)
         print("[JOURNEY] === Now cruising at 60 km/h (ready for attack / self-healing tests) ===\n")
 
+    def run_deterministic_demo(self) -> None:
+        """
+        Fixed-timing (~55s) deterministic demo script tailored for the <3-min Hackathon video.
+        No random branches; leaves vehicle cruising at 60 km/h for live Crash/Hang injection.
+        """
+        print("\n=================================================================")
+        print("[AUTO-DEMO] Starting Deterministic QNX-CAN-Guard v2.0 Demo (~55s)")
+        print("=================================================================")
+
+        # Phase 1: Parked + Relay Attack blocked
+        print("\n[AUTO-DEMO 1/4] Parked -> Injecting UWB Relay Attack (1.0m, -95dBm)...")
+        self.set_parked()
+        time.sleep(1.0)
+        self.send_uwb_auth(dist_cm=100, rssi_dbm=-95, auth_flag=1, zone=UWB_ZONE_DRIVER)
+        time.sleep(3.5)
+
+        # Phase 2: Owner Approach (15m -> <10m Welcome -> 1.0m Driver -> Unlock -> Drive)
+        print("\n[AUTO-DEMO 2/4] Owner Approaching (15m -> <10m Welcome -> 1.0m Unlock -> Drive)...")
+        for dist_cm, rssi in [(1500, -86), (1200, -80), (900, -74), (600, -68), (350, -62)]:
+            if dist_cm == 900:
+                print("[AUTO-DEMO] >>> Owner entered <10m Welcome Zone <<<")
+            self.send_uwb_auth(dist_cm=dist_cm, rssi_dbm=rssi, auth_flag=1, zone=UWB_ZONE_APPROACH)
+            time.sleep(0.55)
+
+        self.send_uwb_auth(dist_cm=100, rssi_dbm=-55, auth_flag=1, zone=UWB_ZONE_DRIVER)
+        time.sleep(0.45)
+        self.send_door_cmd(DOOR_CMD_UNLOCK)
+        time.sleep(2.2)
+
+        print("[AUTO-DEMO] Owner inside -> Auto LOCK -> Start Engine & Accelerate to 60 km/h...")
+        self.send_door_cmd(DOOR_CMD_LOCK)
+        time.sleep(0.5)
+        for spd, rpm in [(18.0, 1400), (38.0, 1800), (60.0, 2200)]:
+            with self.lock:
+                self.driving = True
+                self.gear = GEAR_D
+                self.brake = 0
+                self.speed_kmh = spd
+                self.rpm = rpm
+            time.sleep(0.6)
+        time.sleep(1.5)
+
+        # Phase 3: Driving Attacks (Unsafe Unlock, Replay, Speed Spoof, Unknown ID, Flood)
+        print("\n[AUTO-DEMO 3/4] Driving at 60 km/h -> Injecting Safety & Security Attacks...")
+        self.send_door_cmd(DOOR_CMD_UNLOCK)
+        time.sleep(3.5)
+
+        self.replay_last_door_cmd()
+        time.sleep(3.5)
+
+        self.inject_speed_spoof()
+        time.sleep(3.5)
+
+        self.inject_unknown_id()
+        time.sleep(3.5)
+
+        self.inject_flood()
+        print("[AUTO-DEMO] Waiting 5.5s for FLOOD_ALERT auto-recovery back to NORMAL...")
+        time.sleep(5.5)
+
+        # Phase 4: Prompt for live QNX Self-Healing (Crash + Hang)
+        print("\n=================================================================")
+        print("[AUTO-DEMO 4/4] Bus steady at 60 km/h (20 msg/s).")
+        print("  >>> NOW RUN ON PI 4B (Crash) : sudo slay -9 can_rx_drv")
+        print("  >>> THEN RUN ON PI 4B (Hang) : sudo slay -s STOP can_rx_drv")
+        print("=================================================================\n")
+
     def send_door_cmd(self, cmd: int) -> None:
         seq = self.next_door_seq()
         payload = bytes([seq, cmd])
@@ -250,6 +317,7 @@ class VehicleSim:
 
 def print_menu() -> None:
     print("\n================ PCAN Vehicle ECU Simulator v2.0 ================")
+    print("  [d] AUTO DEMO (Fixed ~55s script for 3-min video recording)")
     print("  [a] Owner Approach (15m -> <10m Welcome -> [Trunk] -> 1m Unlock -> Drive)")
     print("  [1] Normal Driving (60 km/h, Gear D)")
     print("  [2] Park Vehicle   (0 km/h, Gear P)")
@@ -269,6 +337,7 @@ def print_menu() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="QNX-CAN-Guard v2.0 ECU Simulator")
     parser.add_argument("-c", "--channel", default="can0", help="SocketCAN channel (default: can0)")
+    parser.add_argument("--auto-demo", action="store_true", help="Run fixed ~55s demo immediately")
     args = parser.parse_args()
 
     try:
@@ -284,11 +353,16 @@ def main() -> int:
     tx_t.start()
     rx_t.start()
 
+    if args.auto_demo:
+        sim.run_deterministic_demo()
+
     print_menu()
     try:
         while True:
             cmd = input("Select action > ").strip().lower()
-            if cmd == "a":
+            if cmd == "d":
+                sim.run_deterministic_demo()
+            elif cmd == "a":
                 sim.owner_approach_and_drive()
             elif cmd == "1":
                 sim.set_driving()
