@@ -19,8 +19,8 @@
   - **Initialization**: The first syntactically valid frame received after `can_guard_resmgr` startup initializes `last_seq`.
   - **Forward Window & Wrap-Around**: Subsequent frames compute `uint8_t delta = (uint8_t)(seq - last_seq)`. Only `1 <= delta <= 127` is accepted as a new advancing transaction (naturally supporting `0xFF -> 0x00` where `delta == 1`). Duplicates (`delta == 0`) and stale/out-of-order sequences (`delta >= 128`) are rejected with `0x02 REASON_DUP_SEQ` without advancing `last_seq`.
   - **Security Boundary**: Plaintext `seq`, synthetic UWB distance, and RSSI fields provide **policy & duplicate/out-of-order detection only** — they do not provide cryptographic authentication or anti-spoofing (production systems require hardware MACs such as AUTOSAR SecOC AES-CMAC and IEEE 802.15.4z STS).
-- **Self-Transmission Filtering**: QNX ignores frames with IDs `0x400`, `0x410`, and `0x600` before rate limiting or whitelist checks.
-- **Unknown CAN IDs**: Any ID outside the whitelist is logged as `UNKNOWN_ID` and silently dropped (**no `0x4xx` response** to avoid reflection amplification).
+- **External Spoofed Response Detection**: Because SLCAN does not echo QNX's own transmissions, receiving `0x400`, `0x410`, or `0x600` on `/dev/serusb1` indicates an external spoofed response on the bus; QNX increments `SPOOF_ALERT` (`RESPONSE_SPOOF`) and emits a rate-limited `0x600` alert notification. The Host simulator and IVI dashboard additionally track `pending_door_seq` (2.0 s window) and ignore unsolicited or mismatched `0x400` frames.
+- **Unknown CAN IDs**: Any ID outside the whitelist is logged as `UNKNOWN_ID` and dropped without `0x4xx` reflection, while emitting a rate-limited (`≤ 2 msg/s`) `0x600` alert notification.
 
 ---
 
@@ -32,8 +32,9 @@
 | **`0x101`** | Host → QNX | 3 | `B0..1`: RPM (`uint16`)<br>`B2`: Brake (`0=released, 1=pressed`) | Valid range `0–8000 RPM` |
 | **`0x200`** | Host → QNX | 2 | `B0`: `seq` (`uint8`)<br>`B1`: Door cmd (`0=LOCK, 1=UNLOCK`) | Always replies `0x400`. `LOCK` always `ALLOW`; `UNLOCK` requires fresh telemetry + Park + speed `< 5.0 km/h` + valid UWB token |
 | **`0x210`** | Host → QNX | 6 | `B0`: `seq` (`uint8`)<br>`B1..2`: Synthetic distance (`uint16`, cm)<br>`B3`: Synthetic RSSI (`int8`, dBm)<br>`B4`: Auth flag (`0/1`)<br>`B5`: Reserved (`0x00`) | **Synthetic UWB Ranging Policy Input** (not a calibrated production UWB chip). Always replies `0x410` |
-| **`0x400`** | **QNX → Host** | 4 | `B0`: `seq`<br>`B1`: Echo cmd (`0x00=LOCK, 0x01=UNLOCK`)<br>`B2`: Decision (`0=DENY, 1=ALLOW`)<br>`B3`: `reason_code` | Host simulated door actuator unlocks only on `ALLOW` |
+| **`0x400`** | **QNX → Host** | 4 | `B0`: `seq`<br>`B1`: Echo cmd (`0x00=LOCK, 0x01=UNLOCK`)<br>`B2`: Decision (`0=DENY, 1=ALLOW`)<br>`B3`: `reason_code` | Host simulated door actuator unlocks only on `ALLOW` matching `pending_door_seq` |
 | **`0x410`** | **QNX → Host** | 4 | `B0`: `seq`<br>`B1`: `0x10` (UWB sub-cmd)<br>`B2`: Decision (`0=DENY, 1=ALLOW`)<br>`B3`: `reason_code` | Correlates 1:1 with `0x210` via `seq`; `ALLOW` mints a one-time UWB auth token |
+| **`0x600`** | **QNX → Host** | 4 | `B0`: `alert_type` (`1=UNKNOWN_ID, 3=SPOOF_ALERT, 4=FLOOD_ALERT`)<br>`B1..2`: `src_can_id` (Big-Endian)<br>`B3`: `ntf_reason` (`0x00=UNKNOWN_ID, 0x01=RESPONSE_SPOOF, 0x02=SPEED_JUMP, 0x03=INVALID_FORMAT, 0x04=BUS_FLOOD`) | Rate-limited (`≤ 2 msg/s`) active alert notification driving IVI danger banners |
 
 ---
 
@@ -84,8 +85,8 @@ Evaluated in order upon receiving `0x210`:
 ### 6.1 Deterministic Evaluation Priority (Highest → Lowest)
 Every incoming CAN frame is evaluated in strict order so conflicting conditions always yield a deterministic result:
 1. **SLCAN Parsing (`can_rx_drv`)**: Filters out CANable `0x07` (BELL) error indicators; unparseable lines, non-`t` frames, invalid hex digits, or `DLC > 8` are **silently discarded** in user space before IPC.
-2. **Self-TX Filtering**: `0x400`, `0x410`, `0x600` are **silently ignored** (not counted toward rate or totals).
-3. **Unknown CAN ID**: Non-whitelisted IDs are counted in the `UNKNOWN` 1-second sliding window, logged, and **silently dropped** (never replies `0x4xx`).
+2. **External Spoofed Response Check**: Receiving `0x400`, `0x410`, or `0x600` on `/dev/serusb1` triggers `SPOOF_ALERT` (`NTF_REASON_RESPONSE_SPOOF`) and emits a rate-limited `0x600` alert.
+3. **Unknown CAN ID**: Non-whitelisted IDs are counted in the `UNKNOWN` 1-second sliding window, logged, and dropped without `0x4xx` reflection (emitting a rate-limited `0x600` alert).
 4. **Per-CAN-ID 1-Second Sliding Window Rate Limit** (evaluated before format/seq so floods cannot burn policy state):
    - **`0x100` / `0x101`** (normal 10 Hz): `> 25 msg/s` → drop excess frames & aggregate `FLOOD_ALERT`.
    - **`0x200` / `0x210`** (event commands): `> 10 msg/s` → reply `DENY (0x09 REASON_RATE_LIMITED)` (replies throttled to `≤ 2 msg/s` per ID; excess drops silently to avoid bus amplification).

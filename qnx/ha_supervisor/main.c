@@ -15,8 +15,11 @@
 
 #include "../common/can_ipc.h"
 
-#define HB_TIMEOUT_NS        600000000ULL  /* 600 ms hang detection threshold */
-#define HB_STARTUP_GRACE_NS 1000000000ULL  /* 1.0 s startup grace for SLCAN init */
+#define HB_TIMEOUT_NS        600000000ULL   /* 600 ms hang detection threshold */
+#define HB_STARTUP_GRACE_NS 1000000000ULL   /* 1.0 s startup grace for SLCAN init */
+#define BACKOFF_RESET_NS    5000000000ULL   /* Reset backoff if driver ran >= 5 s */
+#define BACKOFF_BASE_MS     50u
+#define BACKOFF_MAX_MS      2000u
 
 extern char **environ;
 
@@ -45,6 +48,36 @@ static uint64_t now_monotonic_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static void sleep_ms(uint32_t ms) {
+    struct timespec req;
+    req.tv_sec  = (time_t)(ms / 1000u);
+    req.tv_nsec = (long)(ms % 1000u) * 1000000L;
+    while (nanosleep(&req, &req) == -1 && errno == EINTR && g_running) {
+        /* resume remaining sleep unless terminating */
+    }
+}
+
+static uint32_t compute_backoff_ms(uint64_t now_ns, uint64_t *last_fault_ns,
+                                   uint32_t *fast_faults) {
+    if (*last_fault_ns != 0 && now_ns >= *last_fault_ns &&
+        (now_ns - *last_fault_ns) < BACKOFF_RESET_NS) {
+        (*fast_faults)++;
+    } else {
+        *fast_faults = 1u;
+    }
+    *last_fault_ns = now_ns;
+
+    if (*fast_faults <= 1u) {
+        return 0u; /* First fault respawns immediately for ms-level HA */
+    }
+    uint32_t shift = *fast_faults - 2u;
+    if (shift > 6u) {
+        shift = 6u;
+    }
+    uint32_t delay = BACKOFF_BASE_MS << shift;
+    return (delay > BACKOFF_MAX_MS) ? BACKOFF_MAX_MS : delay;
 }
 
 static void set_nonblock(int fd) {
@@ -165,6 +198,8 @@ int main(int argc, char **argv) {
     boost_priority();
 
     uint32_t restart_count = 0;
+    uint32_t fast_faults   = 0;
+    uint64_t last_fault_ns = 0;
     int hb_read_fd = -1;
 
     printf("[ha_supervisor] v2.0 supervising %s (%s, hang_timeout=600ms)\n",
@@ -234,17 +269,29 @@ int main(int argc, char **argv) {
             }
             fflush(stdout);
 
+            uint32_t backoff_ms = compute_backoff_ms(t_fault, &last_fault_ns, &fast_faults);
+            if (backoff_ms > 0u) {
+                printf("[ha_supervisor] fault-loop backoff: sleeping %u ms (streak=%u)\n",
+                       backoff_ms, fast_faults);
+                fflush(stdout);
+                sleep_ms(backoff_ms);
+                if (!g_running) {
+                    break;
+                }
+            }
+
+            uint64_t t_spawn_start = now_monotonic_ns();
             pid_t new_pid = spawn_driver(drv_path, serial_dev, &hb_read_fd);
             uint64_t t_spawn = now_monotonic_ns();
             if (new_pid < 0) {
-                usleep(100000);
+                sleep_ms(100u);
                 continue;
             }
 
             g_child_pid = new_pid;
             last_hb_ns  = t_spawn;
             received_hb = 0;
-            double spawn_ms = (double)(t_spawn - t_fault) / 1e6;
+            double spawn_ms = (double)(t_spawn - t_spawn_start) / 1e6;
 
             printf("[ha_supervisor] RECOVERED(CRASH): #%u new pid=%d spawn=%.2f ms\n",
                    restart_count, (int)new_pid, spawn_ms);
@@ -275,17 +322,29 @@ int main(int argc, char **argv) {
                 hb_read_fd = -1;
             }
 
+            uint32_t backoff_ms = compute_backoff_ms(t_fault, &last_fault_ns, &fast_faults);
+            if (backoff_ms > 0u) {
+                printf("[ha_supervisor] fault-loop backoff: sleeping %u ms (streak=%u)\n",
+                       backoff_ms, fast_faults);
+                fflush(stdout);
+                sleep_ms(backoff_ms);
+                if (!g_running) {
+                    break;
+                }
+            }
+
+            uint64_t t_spawn_start = now_monotonic_ns();
             pid_t new_pid = spawn_driver(drv_path, serial_dev, &hb_read_fd);
             uint64_t t_spawn = now_monotonic_ns();
             if (new_pid < 0) {
-                usleep(100000);
+                sleep_ms(100u);
                 continue;
             }
 
             g_child_pid = new_pid;
             last_hb_ns  = t_spawn;
             received_hb = 0;
-            double spawn_ms = (double)(t_spawn - t_fault) / 1e6;
+            double spawn_ms = (double)(t_spawn - t_spawn_start) / 1e6;
 
             printf("[ha_supervisor] RECOVERED(HANG): #%u new pid=%d detect=%.1fms spawn=%.2fms\n",
                    restart_count, (int)new_pid, detect_ms, spawn_ms);
