@@ -131,6 +131,7 @@ class VehicleState:
         self.uwb_zone = 2  # APPROACH
         self.welcome_light = False
         self.uwb_token_expire = 0.0
+        self.last_uwb_ts = 0.0
 
         # QNX Arbitration banner
         self.banner_level = "OK"  # OK, INFO, WARN, DANGER
@@ -163,13 +164,16 @@ class VehicleState:
                     self.brake = 1 if brake else 0
             elif arb_id == CAN_ID_UWB_AUTH and len(data) >= 6:
                 _seq, dist_cm, rssi, _flag, zone = struct.unpack(">BHbBB", data[:6])
-                self.has_uwb = True
-                self.uwb_dist_m = dist_cm / 100.0
+                dist_m = dist_cm / 100.0
+                self.uwb_dist_m = dist_m
                 self.uwb_rssi = rssi
                 self.uwb_zone = zone
-                self.welcome_light = self.uwb_dist_m <= 10.0
-                if 3.0 < self.uwb_dist_m <= 10.0:
-                    self.set_banner("INFO", f"WELCOME ZONE (<10m): Owner approaching at {self.uwb_dist_m:.2f} m", 2.5)
+                self.welcome_light = dist_m <= 10.0
+                self.has_uwb = dist_m <= 10.0
+                if self.has_uwb:
+                    self.last_uwb_ts = now
+                if 3.0 < dist_m <= 10.0:
+                    self.set_banner("INFO", f"WELCOME ZONE (<10m): Owner approaching at {dist_m:.2f} m", 2.5)
             elif arb_id == CAN_ID_UWB_RSP and len(data) >= 4:
                 seq, _sub, dec, rsn = data[0], data[1], data[2], data[3]
                 rsn_str = REASON_NAMES.get(rsn, f"0x{rsn:02X}")
@@ -487,6 +491,7 @@ class IviWindow(QtWidgets.QMainWindow):
         self.stack.addWidget(self.standby_view)
         self.stack.addWidget(self.approach_view)
         self.stack.addWidget(self.driving_view)
+        self.stack.setCurrentIndex(0)
         layout.addWidget(self.stack, 1)
 
         # QNX Arbitration & Safety Alert Banner
@@ -505,6 +510,10 @@ class IviWindow(QtWidgets.QMainWindow):
         now = time.monotonic()
         with self.state.lock:
             is_driving = (self.state.gear != 0) or (self.state.speed_kmh > 0.5)
+            if (not is_driving and self.state.has_uwb and
+                    self.state.last_uwb_ts > 0 and (now - self.state.last_uwb_ts) > 6.0):
+                self.state.has_uwb = False
+                self.state.welcome_light = False
             has_uwb = self.state.has_uwb
             if self.state.banner_expire > 0 and now > self.state.banner_expire:
                 self.state.banner_level = "OK"
