@@ -138,6 +138,21 @@ static void set_tx_response(guard_state_t *st, guard_reply_t *reply,
     }
 }
 
+static void set_tx_alert_notify(guard_state_t *st, guard_reply_t *reply,
+                                uint64_t now_ns, uint8_t alert_type,
+                                uint32_t src_can_id, uint8_t sub_reason) {
+    if (!allow_rate_limit_tx(&st->rl_tx_600, now_ns)) {
+        return;
+    }
+    reply->has_tx_frame = 1u;
+    reply->tx_can_id    = CAN_ID_GUARD_NTF;
+    reply->tx_dlc       = 4u;
+    reply->tx_data[0]   = alert_type;
+    reply->tx_data[1]   = (uint8_t)((src_can_id >> 8) & 0xFFu);
+    reply->tx_data[2]   = (uint8_t)(src_can_id & 0xFFu);
+    reply->tx_data[3]   = sub_reason;
+}
+
 static void mark_e2e_rx_if_pending(guard_state_t *st, uint64_t now_ns) {
     if (st->recovery_awaiting_rx && now_ns >= st->pending_fault_ns) {
         st->last_e2e_rx_ms = (double)(now_ns - st->pending_fault_ns) / 1e6;
@@ -472,11 +487,21 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
     char logbuf[112];
     memset(reply, 0, sizeof(*reply));
 
-    /* Self-TX filtering: ignore our own 0x400 / 0x410 / 0x600 frames */
+    /* External spoofed QNX response detection: SLCAN does not echo own TX */
     if (f->can_id == CAN_ID_DOOR_RSP ||
         f->can_id == CAN_ID_UWB_RSP ||
         f->can_id == CAN_ID_GUARD_NTF) {
-        reply->status       = ALERT_NONE;
+        st->total_frames++;
+        update_global_rate(st, now_ns);
+        st->alert_speed_spoof++;
+        st->last_alert    = ALERT_SPEED_SPOOF;
+        st->last_alert_ns = now_ns;
+        snprintf(logbuf, sizeof(logbuf),
+                 "SPOOF_ALERT: EXTERNAL RESPONSE_SPOOF 0x%03X", f->can_id);
+        push_event(st, now_ns, logbuf);
+        set_tx_alert_notify(st, reply, now_ns, ALERT_SPEED_SPOOF,
+                            f->can_id, NTF_REASON_RESPONSE_SPOOF);
+        reply->status       = ALERT_SPEED_SPOOF;
         reply->total_frames = st->total_frames;
         reply->alert_count  = guard_total_alerts(st);
         return;
@@ -497,6 +522,8 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
                          "FLOOD_ALERT: 0x100 rate=%u/s (>%u)", r, RATE_LIMIT_TELEMETRY);
                 push_event(st, now_ns, logbuf);
             }
+            set_tx_alert_notify(st, reply, now_ns, ALERT_FLOOD_DOS,
+                                CAN_ID_SPEED_GEAR, NTF_REASON_FLOOD);
             reply->status       = ALERT_FLOOD_DOS;
             reply->total_frames = st->total_frames;
             reply->alert_count  = guard_total_alerts(st);
@@ -513,6 +540,8 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
                          "FLOOD_ALERT: 0x101 rate=%u/s (>%u)", r, RATE_LIMIT_TELEMETRY);
                 push_event(st, now_ns, logbuf);
             }
+            set_tx_alert_notify(st, reply, now_ns, ALERT_FLOOD_DOS,
+                                CAN_ID_RPM_BRAKE, NTF_REASON_FLOOD);
             reply->status       = ALERT_FLOOD_DOS;
             reply->total_frames = st->total_frames;
             reply->alert_count  = guard_total_alerts(st);
@@ -562,7 +591,7 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
             return;
         }
     } else {
-        /* Unknown CAN ID: silent drop (no 0x4xx reflection), aggregate if flooding */
+        /* Unknown CAN ID: no 0x4xx reflection; emit rate-limited 0x600 notify */
         uint32_t r = update_bucket_rate(&st->bucket_unknown, now_ns);
         st->alert_unknown_id++;
         st->last_alert    = (r > RATE_LIMIT_UNKNOWN) ? ALERT_FLOOD_DOS : ALERT_UNKNOWN_ID;
@@ -574,11 +603,15 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
                          "FLOOD_ALERT: UNKNOWN IDs rate=%u/s (last=0x%03X)", r, f->can_id);
                 push_event(st, now_ns, logbuf);
             }
+            set_tx_alert_notify(st, reply, now_ns, ALERT_FLOOD_DOS,
+                                f->can_id, NTF_REASON_FLOOD);
             reply->status = ALERT_FLOOD_DOS;
         } else {
             snprintf(logbuf, sizeof(logbuf),
                      "BLOCKED UNKNOWN_ID: 0x%03X (dlc=%u, silent drop)", f->can_id, f->dlc);
             push_event(st, now_ns, logbuf);
+            set_tx_alert_notify(st, reply, now_ns, ALERT_UNKNOWN_ID,
+                                f->can_id, NTF_REASON_UNKNOWN_ID);
             reply->status = ALERT_UNKNOWN_ID;
         }
         reply->total_frames = st->total_frames;
@@ -595,6 +628,8 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
             snprintf(logbuf, sizeof(logbuf),
                      "BLOCKED 0x100: invalid dlc=%u (<3)", f->dlc);
             push_event(st, now_ns, logbuf);
+            set_tx_alert_notify(st, reply, now_ns, ALERT_SPEED_SPOOF,
+                                CAN_ID_SPEED_GEAR, NTF_REASON_INVALID_FORMAT);
             reply->status = ALERT_SPEED_SPOOF;
         } else {
             uint16_t spd_x10 = (uint16_t)(((uint16_t)f->data[0] << 8) | f->data[1]);
@@ -608,6 +643,8 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
                          "BLOCKED SPOOF: spd=%.1f km/h gear=%u out of range",
                          spd_x10 / 10.0, gear);
                 push_event(st, now_ns, logbuf);
+                set_tx_alert_notify(st, reply, now_ns, ALERT_SPEED_SPOOF,
+                                    CAN_ID_SPEED_GEAR, NTF_REASON_INVALID_FORMAT);
                 reply->status = ALERT_SPEED_SPOOF;
             } else if (st->has_speed &&
                        now_ns >= st->last_speed_ns &&
@@ -632,6 +669,8 @@ void guard_policy_process_frame(guard_state_t *st, const can_frame_msg_t *f,
                              st->speed_x10 / 10.0, spd_x10 / 10.0,
                              (unsigned long long)(dt_ns / 1000000ULL));
                     push_event(st, now_ns, logbuf);
+                    set_tx_alert_notify(st, reply, now_ns, ALERT_SPEED_SPOOF,
+                                        CAN_ID_SPEED_GEAR, NTF_REASON_SPEED_JUMP);
                     reply->status = ALERT_SPEED_SPOOF;
                 } else {
                     st->speed_x10     = spd_x10;

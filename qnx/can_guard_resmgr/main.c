@@ -61,22 +61,49 @@ static int handle_ipc_msg(message_context_t *ctp, int code, unsigned flags, void
     (void)flags;
     (void)handle;
 
+    if (ctp->size < (int)sizeof(uint16_t)) {
+        MsgError(ctp->rcvid, EINVAL);
+        return 0;
+    }
+
+    struct _client_info cinfo;
+    if (ConnectClientInfo(ctp->info.scoid, &cinfo, 0) != 0) {
+        MsgError(ctp->rcvid, EACCES);
+        return 0;
+    }
+    if (cinfo.cred.euid != 0) {
+        MsgError(ctp->rcvid, EPERM);
+        return 0;
+    }
+
     uint16_t msg_type = *(const uint16_t *)ctp->msg;
     guard_reply_t reply;
     memset(&reply, 0, sizeof(reply));
     uint64_t now_ns = now_monotonic_ns();
 
     if (msg_type == MSG_CAN_FRAME) {
+        if (ctp->size < (int)sizeof(can_frame_msg_t)) {
+            MsgError(ctp->rcvid, EINVAL);
+            return 0;
+        }
         const can_frame_msg_t *f = (const can_frame_msg_t *)ctp->msg;
         uint64_t ts = (f->rx_ns != 0) ? f->rx_ns : now_ns;
         guard_policy_process_frame(&g_state, f, ts, &reply);
     } else if (msg_type == MSG_RECOVERY_REPORT) {
+        if (ctp->size < (int)sizeof(recovery_report_msg_t)) {
+            MsgError(ctp->rcvid, EINVAL);
+            return 0;
+        }
         const recovery_report_msg_t *r = (const recovery_report_msg_t *)ctp->msg;
         guard_policy_on_recovery_report(&g_state, r, now_ns);
         reply.status       = 0;
         reply.total_frames = g_state.total_frames;
         reply.alert_count  = guard_total_alerts(&g_state);
     } else if (msg_type == MSG_DRV_READY) {
+        if (ctp->size < (int)sizeof(drv_ready_msg_t)) {
+            MsgError(ctp->rcvid, EINVAL);
+            return 0;
+        }
         const drv_ready_msg_t *m = (const drv_ready_msg_t *)ctp->msg;
         guard_policy_on_drv_ready(&g_state, m, now_ns);
         reply.status       = 0;
@@ -121,7 +148,7 @@ int main(void) {
                      _RESMGR_IO_NFUNCS, &io_funcs);
     io_funcs.read = io_read;
 
-    iofunc_attr_init(&attr, S_IFCHR | 0666, NULL, NULL);
+    iofunc_attr_init(&attr, S_IFCHR | 0644, NULL, NULL);
 
     int id = resmgr_attach(dpp, &resmgr_attr, GUARD_DEV_PATH,
                            _FTYPE_ANY, 0, &connect_funcs, &io_funcs, &attr);

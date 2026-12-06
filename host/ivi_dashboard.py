@@ -48,6 +48,23 @@ CAN_ID_DOOR_CMD   = 0x200
 CAN_ID_UWB_AUTH   = 0x210
 CAN_ID_DOOR_RSP   = 0x400
 CAN_ID_UWB_RSP    = 0x410
+CAN_ID_GUARD_NTF  = 0x600
+
+ALERT_NAMES = {
+    1: "UNKNOWN_ID",
+    2: "SAFE_LOCK",
+    3: "SPOOF_ALERT",
+    4: "FLOOD_ALERT",
+    5: "POLICY_DENY",
+}
+
+NTF_REASON_NAMES = {
+    0x00: "UNKNOWN_ID",
+    0x01: "RESPONSE_SPOOF",
+    0x02: "SPEED_JUMP",
+    0x03: "INVALID_FORMAT",
+    0x04: "BUS_FLOOD",
+}
 
 GEAR_NAMES = {0: "P", 1: "R", 2: "N", 3: "D"}
 ZONE_NAMES = {0: "DRIVER", 1: "TRUNK", 2: "APPROACH"}
@@ -104,6 +121,8 @@ class VehicleState:
         self.rpm = 0
         self.brake = 1
         self.door_unlocked = False
+        self.pending_door_seq = None
+        self.pending_door_expire = 0.0
 
         # UWB ranging state
         self.has_uwb = False
@@ -137,8 +156,6 @@ class VehicleState:
                     if is_park_reset or (new_spd - self.speed_kmh) <= 25.0:
                         self.speed_kmh = new_spd
                         self.gear = gear
-                    else:
-                        self.set_banner("DANGER", f"QNX BLOCKED SPEED SPOOF ({new_spd:.1f} km/h jump!)")
             elif arb_id == CAN_ID_RPM_BRAKE and len(data) >= 3:
                 rpm, brake = struct.unpack(">HB", data[:3])
                 if rpm <= 8000:
@@ -163,21 +180,37 @@ class VehicleState:
                     self.set_banner("DANGER", f"QNX 0x410 DENY: {rsn_str}", 5.0)
                 elif rsn != 0x06:  # Don't flash red while owner is just walking >3m
                     self.set_banner("WARN", f"QNX 0x410 DENY (seq=0x{seq:02X}): {rsn_str}", 4.0)
+            elif arb_id == CAN_ID_DOOR_CMD and len(data) >= 2:
+                self.pending_door_seq = data[0]
+                self.pending_door_expire = now + 2.0
             elif arb_id == CAN_ID_DOOR_RSP and len(data) >= 4:
                 seq, sub, dec, rsn = data[0], data[1], data[2], data[3]
                 rsn_str = REASON_NAMES.get(rsn, f"0x{rsn:02X}")
-                if dec == 1:
-                    if sub == 1:
-                        self.door_unlocked = True
-                        self.uwb_token_expire = 0.0
-                        self.set_banner("OK", "QNX 0x400 ALLOW: Door UNLOCKED (One-Time Token Consumed)", 4.0)
-                    elif sub == 0:
-                        self.door_unlocked = False
-                        self.set_banner("INFO", "QNX 0x400 ALLOW: Door LOCKED", 3.0)
+                seq_valid = (
+                    self.pending_door_seq is not None
+                    and seq == self.pending_door_seq
+                    and now <= self.pending_door_expire
+                )
+                if not seq_valid:
+                    self.set_banner("WARN", f"Ignored unsolicited/stale 0x400 (seq=0x{seq:02X})", 3.5)
                 else:
-                    self.set_banner("DANGER", f"QNX 0x400 DENY (seq=0x{seq:02X}): {rsn_str}", 5.0)
-            elif arb_id not in (CAN_ID_DOOR_CMD, 0x600):
-                self.set_banner("DANGER", f"QNX BLOCKED UNKNOWN CAN ID: 0x{arb_id:03X}", 4.0)
+                    self.pending_door_seq = None
+                    if dec == 1:
+                        if sub == 1:
+                            self.door_unlocked = True
+                            self.uwb_token_expire = 0.0
+                            self.set_banner("OK", "QNX 0x400 ALLOW: Door UNLOCKED (One-Time Token Consumed)", 4.0)
+                        elif sub == 0:
+                            self.door_unlocked = False
+                            self.set_banner("INFO", "QNX 0x400 ALLOW: Door LOCKED", 3.0)
+                    else:
+                        self.set_banner("DANGER", f"QNX 0x400 DENY (seq=0x{seq:02X}): {rsn_str}", 5.0)
+            elif arb_id == CAN_ID_GUARD_NTF and len(data) >= 4:
+                alert_type, id_hi, id_lo, sub_rsn = data[0], data[1], data[2], data[3]
+                src_id = (id_hi << 8) | id_lo
+                alert_str = ALERT_NAMES.get(alert_type, f"ALERT_{alert_type}")
+                sub_str = NTF_REASON_NAMES.get(sub_rsn, f"0x{sub_rsn:02X}")
+                self.set_banner("DANGER", f"QNX 0x600 {alert_str}: 0x{src_id:03X} ({sub_str})", 4.5)
 
 
 def ui_font(size: int, bold: bool = False) -> QtGui.QFont:

@@ -153,7 +153,10 @@ int main(int argc, char **argv) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_sigchld;
-    sa.sa_flags   = SA_RESTART | SA_NOCLDSTOP;
+    sa.sa_flags   = SA_NOCLDSTOP;
+#ifdef SA_RESTART
+    sa.sa_flags  |= SA_RESTART;
+#endif
     sigaction(SIGCHLD, &sa, NULL);
 
     signal(SIGINT, on_term_signal);

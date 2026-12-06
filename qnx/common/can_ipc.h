@@ -120,4 +120,13 @@ typedef enum {
     ALERT_POLICY_DENY        = 5
 } guard_alert_t;
 
+/* 0x600 (CAN_ID_GUARD_NTF) B3 sub-reason codes */
+typedef enum {
+    NTF_REASON_UNKNOWN_ID     = 0x00,
+    NTF_REASON_RESPONSE_SPOOF = 0x01,
+    NTF_REASON_SPEED_JUMP     = 0x02,
+    NTF_REASON_INVALID_FORMAT = 0x03,
+    NTF_REASON_FLOOD          = 0x04
+} guard_ntf_reason_t;
+
 #endif /* CAN_IPC_H */

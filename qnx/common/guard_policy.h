@@ -102,9 +102,10 @@ typedef struct {
     rate_bucket_t bucket_210;
     rate_bucket_t bucket_unknown;
 
-    /* Rate-limit DENY TX throttle (<= 2 msg/s per command ID) */
+    /* Rate-limit DENY / Alert TX throttle (<= 2 msg/s per ID) */
     reply_limit_t rl_tx_200;
     reply_limit_t rl_tx_210;
+    reply_limit_t rl_tx_600;
 
     /* Self-healing telemetry (3-stage latency + crash/hang) */
     uint32_t drv_restart_count;

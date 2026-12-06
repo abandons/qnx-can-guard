@@ -70,8 +70,10 @@ class VehicleSim:
         self.uwb_seq = 0
         self.last_door_frame = None
 
-        # Simulated door actuator state (only updated on QNX 0x400 ALLOW)
+        # Simulated door actuator state (only updated on QNX 0x400 ALLOW matching pending seq)
         self.actuator_door_unlocked = False
+        self.pending_door_seq = None
+        self.pending_door_expire = 0.0
 
     def send_frame(self, arb_id: int, data: bytes) -> None:
         msg = can.Message(arbitration_id=arb_id, data=data, is_extended_id=False)
@@ -167,13 +169,27 @@ class VehicleSim:
 
             if msg.arbitration_id == CAN_ID_DOOR_RSP:
                 cmd_str = "UNLOCK" if subcmd == DOOR_CMD_UNLOCK else ("LOCK" if subcmd == DOOR_CMD_LOCK else f"0x{subcmd:02X}")
-                if decision == 1:
-                    if subcmd == DOOR_CMD_UNLOCK:
-                        self.actuator_door_unlocked = True
-                    elif subcmd == DOOR_CMD_LOCK:
-                        self.actuator_door_unlocked = False
-                act_state = "UNLOCKED" if self.actuator_door_unlocked else "LOCKED"
-                print(f"\n[QNX RSP 0x400] seq=0x{seq:02X} cmd={cmd_str} -> {dec_str} ({rsn_str}) | Actuator={act_state}")
+                now = time.monotonic()
+                with self.lock:
+                    seq_valid = (
+                        self.pending_door_seq is not None
+                        and seq == self.pending_door_seq
+                        and now <= self.pending_door_expire
+                    )
+                    if seq_valid:
+                        self.pending_door_seq = None
+                        if decision == 1:
+                            if subcmd == DOOR_CMD_UNLOCK:
+                                self.actuator_door_unlocked = True
+                            elif subcmd == DOOR_CMD_LOCK:
+                                self.actuator_door_unlocked = False
+                    expected_seq = self.pending_door_seq
+                    act_state = "UNLOCKED" if self.actuator_door_unlocked else "LOCKED"
+                if not seq_valid:
+                    exp_str = f"0x{expected_seq:02X}" if expected_seq is not None else "None"
+                    print(f"\n[WARN] Ignored unsolicited/stale 0x400 seq=0x{seq:02X} (expected={exp_str}) | Actuator={act_state}")
+                else:
+                    print(f"\n[QNX RSP 0x400] seq=0x{seq:02X} cmd={cmd_str} -> {dec_str} ({rsn_str}) | Actuator={act_state}")
             elif msg.arbitration_id == CAN_ID_UWB_RSP:
                 print(f"\n[QNX RSP 0x410] seq=0x{seq:02X} UWB_AUTH -> {dec_str} ({rsn_str})")
 
@@ -327,7 +343,10 @@ class VehicleSim:
     def send_door_cmd(self, cmd: int) -> None:
         seq = self.next_door_seq()
         payload = bytes([seq, cmd])
-        self.last_door_frame = payload
+        with self.lock:
+            self.last_door_frame = payload
+            self.pending_door_seq = seq
+            self.pending_door_expire = time.monotonic() + 2.0
         self.send_frame(CAN_ID_DOOR_CMD, payload)
         label = "UNLOCK" if cmd == DOOR_CMD_UNLOCK else "LOCK"
         print(f"[SIM] Sent 0x200 DOOR {label} seq=0x{seq:02X}")

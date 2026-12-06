@@ -64,24 +64,42 @@ static void test_slcan_codec(void) {
     printf("[PASS] test_slcan_codec\n");
 }
 
-static void test_self_tx_and_unknown_id(void) {
+static void test_external_response_spoof_and_unknown_id(void) {
     guard_state_t st;
     guard_reply_t rep;
     guard_policy_init(&st, SEC(1));
 
-    can_frame_msg_t self_rsp = { .type = MSG_CAN_FRAME, .can_id = CAN_ID_DOOR_RSP, .dlc = 4 };
-    guard_policy_process_frame(&st, &self_rsp, SEC(1) + MS(10), &rep);
-    assert(st.total_frames == 0u);
-    assert(st.alert_unknown_id == 0u);
-    assert(rep.has_tx_frame == 0u);
+    /* External 0x400/0x410 received on bus -> SPOOF_ALERT + 0x600 notify */
+    can_frame_msg_t spoof_rsp = { .type = MSG_CAN_FRAME, .can_id = CAN_ID_DOOR_RSP, .dlc = 4 };
+    guard_policy_process_frame(&st, &spoof_rsp, SEC(1) + MS(10), &rep);
+    assert(st.total_frames == 1u);
+    assert(st.alert_speed_spoof == 1u);
+    assert(rep.status == ALERT_SPEED_SPOOF);
+    assert(rep.has_tx_frame == 1u);
+    assert(rep.tx_can_id == CAN_ID_GUARD_NTF);
+    assert(rep.tx_data[0] == ALERT_SPEED_SPOOF);
+    assert(rep.tx_data[1] == 0x04u && rep.tx_data[2] == 0x00u);
+    assert(rep.tx_data[3] == NTF_REASON_RESPONSE_SPOOF);
 
+    /* Unknown ID -> UNKNOWN_ID + 0x600 notify (2nd 0x600 in 1s window) */
     can_frame_msg_t unk = { .type = MSG_CAN_FRAME, .can_id = 0x666u, .dlc = 4 };
     guard_policy_process_frame(&st, &unk, SEC(1) + MS(20), &rep);
-    assert(st.total_frames == 1u);
+    assert(st.total_frames == 2u);
     assert(st.alert_unknown_id == 1u);
     assert(rep.status == ALERT_UNKNOWN_ID);
-    assert(rep.has_tx_frame == 0u); /* No reflection */
-    printf("[PASS] test_self_tx_and_unknown_id\n");
+    assert(rep.has_tx_frame == 1u);
+    assert(rep.tx_can_id == CAN_ID_GUARD_NTF);
+    assert(rep.tx_data[0] == ALERT_UNKNOWN_ID);
+    assert(rep.tx_data[1] == 0x06u && rep.tx_data[2] == 0x66u);
+    assert(rep.tx_data[3] == NTF_REASON_UNKNOWN_ID);
+
+    /* 3rd alert within 1s -> 0x600 TX rate-limited (<= 2 msg/s) */
+    can_frame_msg_t unk2 = { .type = MSG_CAN_FRAME, .can_id = 0x667u, .dlc = 4 };
+    guard_policy_process_frame(&st, &unk2, SEC(1) + MS(30), &rep);
+    assert(st.alert_unknown_id == 2u);
+    assert(rep.status == ALERT_UNKNOWN_ID);
+    assert(rep.has_tx_frame == 0u);
+    printf("[PASS] test_external_response_spoof_and_unknown_id\n");
 }
 
 static void test_telemetry_stale_and_speed_spoof(void) {
@@ -320,7 +338,7 @@ static void test_three_stage_self_healing_and_state_retention(void) {
 
 int main(void) {
     test_slcan_codec();
-    test_self_tx_and_unknown_id();
+    test_external_response_spoof_and_unknown_id();
     test_telemetry_stale_and_speed_spoof();
     test_speed_acceleration_normalization();
     test_uwb_and_door_arbitration_lifecycle();
