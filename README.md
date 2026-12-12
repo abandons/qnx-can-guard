@@ -4,7 +4,7 @@
 
 **Self-Healing Vehicle CAN Safety Policy & Arbitration Prototype on QNX OS 8.0 (Raspberry Pi 4B + Real Physical CAN Bus)**
 
-Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a real-time microkernel matters for automotive safety: isolated user-space processes, native synchronous `MsgSend`/`MsgReply` IPC, a POSIX Resource Manager (`/dev/can_guard`), bidirectional CAN policy arbitration (`0x2xx` → `0x4xx`), and **automatic user-space driver self-healing** (`1.08–1.17 ms` v1.0 `posix_spawn` call latency; v2.0 3-stage Crash + 600 ms Hang tracking) over real 500 kbps physical CAN bus hardware.
+Built for **QNX Global Hackathon 2026**, **QNX-CAN-Guard** demonstrates why a real-time microkernel matters for automotive safety: isolated user-space processes, native synchronous `MsgSend`/`MsgReply` IPC, a POSIX Resource Manager (`/dev/can_guard`), bidirectional CAN policy arbitration (`0x2xx` → `0x4xx`), and **automatic user-space driver self-healing** (`v2.0` Pi 4B verified: Crash Ready median `67.01 ms`, Hang Detect median `611.45 ms`, zero state reset) over real 500 kbps physical CAN bus hardware.
 
 ![Physical CAN Bus Hardware Setup](docs/assets/hardware-setup-pcan-canable-rpi4.jpg)
 
@@ -66,12 +66,12 @@ flowchart LR
 
 | Capability | Details & Verification Status |
 | :--- | :--- |
-| **Bidirectional Policy Arbitration (`0x200`/`0x210` → `0x400`/`0x410`)** | Synchronous `ALLOW`/`DENY` with `reason_code` (`0x00–0x09`) and 8-bit forward-window (`1..127`) duplicate/out-of-order `seq` detection *(v2.0 host unit-tested; Pi 4B run pending)* |
-| **Two-Stage Synthetic UWB Policy (`0x210` → `0x200`)** | Validates synthetic distance (`≤ 300 cm`), near-range RSSI (`≤ 150 cm & ≥ -85 dBm`), and `auth_flag == 1`; mints a **one-time 3.0 s TTL token** consumed on unlock *(v2.0 host unit-tested)* |
-| **Telemetry Freshness Fail-Safe (`0x100`)** | Denies `0x200 UNLOCK` (`REASON_TELEMETRY_STALE`) if `0x100` is missing or `> 1,000 ms` old; `LOCK` remains unconditionally allowed *(v2.0 host unit-tested)* |
-| **Plausibility & Whitelist (`SPOOF_ALERT`, `UNKNOWN_ID`)** | Rejects `> 220 km/h`, invalid gear, or implausible acceleration (`min(25.0, 5.0 + 43.0 * dt)` km/h); silently drops unknown IDs *(v1.0 Pi 4B verified; v2.0 host unit-tested)* |
-| **Per-CAN-ID Rate Limiting (`FLOOD_ALERT`)** | 1 s sliding window per ID (`> 25/s` telemetry, `> 10/s` cmd/unknown) with `≤ 2/s` DENY reply throttle; auto-clears banner after 5 s quiet *(v2.0 host unit-tested)* |
-| **Microkernel Self-Healing (Crash + Hang)** | **v1.0 Pi 4B verified**: `slay -9` `posix_spawn` call latency **`1.08 ms` / `1.17 ms`** (2 samples) with **zero state reset** in `/dev/can_guard`. **v2.0**: adds 600 ms Hang detection (`slay -s STOP`) and 3-stage latency (`Spawn` / `Ready` / `E2E RX`, Pi 4B `bench_self_heal.sh` run pending) |
+| **Bidirectional Policy Arbitration (`0x200`/`0x210` → `0x400`/`0x410`)** | Synchronous `ALLOW`/`DENY` with `reason_code` (`0x00–0x09`) and 8-bit forward-window (`1..127`) duplicate/out-of-order `seq` detection *(v2.0 Pi 4B verified `2026-12-06` + `7/7` host C99 tests)* |
+| **Two-Stage Synthetic UWB Policy (`0x210` → `0x200`)** | Validates synthetic distance (`≤ 300 cm`), near-range RSSI (`≤ 150 cm & ≥ -85 dBm`), and `auth_flag == 1`; mints a **one-time 3.0 s TTL token** consumed on unlock *(v2.0 Pi 4B verified `2026-12-06`)* |
+| **Telemetry Freshness Fail-Safe (`0x100`)** | Denies `0x200 UNLOCK` (`REASON_TELEMETRY_STALE`) if `0x100` is missing or `> 1,000 ms` old; `LOCK` remains unconditionally allowed *(v2.0 Pi 4B verified `2026-12-06`)* |
+| **Plausibility & Whitelist (`SPOOF_ALERT`, `UNKNOWN_ID`)** | Rejects `> 220 km/h`, invalid gear, or implausible acceleration (`min(25.0, 5.0 + 43.0 * dt)` km/h); silently drops unknown IDs *(v2.0 Pi 4B verified `2026-12-06`)* |
+| **Per-CAN-ID Rate Limiting (`FLOOD_ALERT`)** | 1 s sliding window per ID (`> 25/s` telemetry, `> 10/s` cmd/unknown) with `≤ 2/s` DENY reply throttle; auto-clears banner after 5 s quiet *(v2.0 Pi 4B verified `2026-12-06`)* |
+| **Microkernel Self-Healing (Crash + Hang)** | **v1.0 Pi 4B**: `1.08 ms` / `1.17 ms` `posix_spawn` (`n=2`). **v2.0 Pi 4B verified (`2026-12-06`, `bench_self_heal.sh 10 3`, 0 failures, zero state reset)**: Crash (`n=10`) Spawn `1.13 / 1.19 / 1.26 ms`, Ready `66.72 / 67.01 / 67.67 ms`, E2E RX `68.59 / 99.66 / 152.25 ms`; Hang (`n=3`) Detect `611.37 / 611.45 / 611.96 ms`, Spawn `0.97 / 0.98 / 1.03 ms`, Ready `68.01 / 68.01 / 69.02 ms`, E2E RX `91.20 / 91.24 / 91.98 ms` (Min / Median / Max) |
 | **Host-Side Unit Tests & CI (`make -C qnx test`)** | 7 test suites compiled with `-std=c99 -Wall -Wextra -Werror` + GitHub Actions CI covering every v2.0 rule, acceleration plausibility, 8-bit seq forward window, TTL, rate-limit throttle, and state retention |
 
 ---

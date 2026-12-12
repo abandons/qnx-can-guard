@@ -268,6 +268,9 @@ LAST_SPAWN_MS=1.08
 | Unsafe Unlock / Speed Spoof / Unknown ID / Flood (v1.0) | `4 / 4` detected and blocked in real time |
 | `slay -9 can_rx_drv` `posix_spawn` Call Latency #1 (v1.0) | **`1.08 ms`** (new PID spawned, zero state reset in `/dev/can_guard`) |
 | `slay -9 can_rx_drv` `posix_spawn` Call Latency #2 (v1.0) | **`1.17 ms`** (deterministic millisecond respawn, state retained) |
+| v2.0 42s Bidirectional Arbitration & Spoof/Flood Demo | **Passed (`2026-12-06`)**: UWB one-time token, `UNSAFE_VEHICLE_STATE`, `DUP_SEQ`, and `210 km/h` `SPOOF_ALERT` verified over physical 500 kbps CAN |
+| v2.0 Crash Self-Healing (`bench_self_heal.sh 10 3`, `n=10`) | **0 failures, zero state reset** — Spawn `1.13 / 1.19 / 1.26 ms`, Driver Ready `66.72 / 67.01 / 67.67 ms`, E2E RX `68.59 / 99.66 / 152.25 ms` (Min / Median / Max) |
+| v2.0 Hang Self-Healing (`bench_self_heal.sh 10 3`, `n=3`) | **0 failures, zero state reset** — Detect `611.37 / 611.45 / 611.96 ms`, Spawn `0.97 / 0.98 / 1.03 ms`, Driver Ready `68.01 / 68.01 / 69.02 ms`, E2E RX `91.20 / 91.24 / 91.98 ms` (Min / Median / Max) |
 
 ---
 
